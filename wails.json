@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "OpenScanTool",
+  "outputfilename": "open-scantool",
+  "frontend:dir": "frontend",
+  "frontend:dist": "frontend/dist",
+  "frontend:install": "",
+  "frontend:build": "",
+  "author": {
+    "name": "OpenScanTool Contributors",
+    "email": ""
+  },
+  "info": {
+    "companyName": "OpenScanTool",
+    "productName": "OpenScanTool",
+    "productVersion": "1.0.0",
+    "copyright": "MIT License",
+    "comments": "Cross-platform network broadcast terminal scanner, configurator, and local HTTP upgrader"
+  }
+}

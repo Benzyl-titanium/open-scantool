@@ -1,0 +1,10 @@
+build/bin/
+dist/
+frontend/wailsjs/
+*.exe
+*.dmg
+*.AppImage
+*.tar.gz
+*.zip
+.DS_Store
+program/

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OpenScanTool
+GenericName=Network Broadcast Terminal Tool
+Comment=Cross-platform broadcast terminal scanner, cross-subnet configurator, and firmware upgrader
+Exec=open-scantool
+Icon=open-scantool
+Terminal=false
+Categories=Network;Utility;System;
+Keywords=scantool;broadcast;network;scanner;firmware;
