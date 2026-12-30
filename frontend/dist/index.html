@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenScanTool — 网络广播终端配置与升级工具</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="2"></circle>
+            <path d="M16.24 7.76a6 6 0 0 1 0 8.49"></path>
+            <path d="M7.76 16.24a6 6 0 0 1 0-8.49"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            <path d="M4.93 19.07a10 10 0 0 1 0-14.14"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">OpenScanTool</div>
+          <div class="brand-sub" id="app-version">v1.0.0 · 跨网段版</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-tab="devices">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          <span>设备管理</span>
+          <span class="badge" id="nav-device-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="subnets">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span>自定义网段</span>
+          <span class="badge" id="nav-subnet-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="upgrade">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>固件升级</span>
+        </button>
+        <button class="nav-item" data-tab="ops">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span>远程运维 / 4G</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>设置与日志</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-pill">
+          <span class="dot dot-ok"></span>
+          <span id="status-udp">UDP :9527</span>
+        </div>
+        <div class="status-pill">
+          <span class="dot dot-ok" id="dot-http"></span>
+          <span id="status-http">HTTP :6900</span>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btn-theme" title="切换深浅主题">切换主题</button>
+      </div>
+    </aside>
+
+    <!-- Main workspace -->
+    <main class="main">
+      <!-- Top Action Bar -->
+      <header class="topbar">
+        <div class="scan-controls">
+          <button class="btn btn-primary" id="btn-scan-all">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            扫描全部
+          </button>
+          <button class="btn btn-secondary" id="btn-scan-lan">仅局域网</button>
+          <button class="btn btn-secondary" id="btn-scan-subnets">仅跨网段</button>
+          <button class="btn btn-danger hidden" id="btn-scan-stop">停止扫描</button>
+        </div>
+
+        <div class="quick-cidr">
+          <input type="text" id="quick-expr" placeholder="快速跨网段扫描：如 192.168.10.0/24 或 10.0.1.1-50" />
+          <button class="btn btn-secondary" id="btn-quick-scan">定向探测</button>
+        </div>
+      </header>
+
+      <!-- Live Scan Progress Banner -->
+      <div class="progress-bar-wrap hidden" id="scan-progress-wrap">
+        <div class="progress-info">
+          <span id="scan-progress-msg">准备扫描...</span>
+          <span id="scan-progress-stat" class="mono">0 / 0</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="scan-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- TAB 1: DEVICES -->
+      <section class="tab-panel active" id="tab-devices">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <input type="search" id="device-search" class="search-input" placeholder="筛选 IP / MAC / 编号 / 类型 / 版本 / 网段标签..." />
+            <select id="device-scope-filter" class="select-input">
+              <option value="all">全部来源</option>
+              <option value="lan">仅局域网</option>
+              <option value="subnet">仅跨网段</option>
+            </select>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="chk-clear-before" />
+              <span>扫描前清空</span>
+            </label>
+          </div>
+          <div class="toolbar-right">
+            <span class="selected-hint" id="selected-count">已选 0 台</span>
+            <button class="btn btn-primary btn-sm" id="btn-open-config" disabled>配置 / 批量配网</button>
+            <button class="btn btn-secondary btn-sm" id="btn-goto-upgrade" disabled>固件升级</button>
+            <button class="btn btn-secondary btn-sm" id="btn-goto-ops" disabled>远程命令</button>
+            <button class="btn btn-ghost btn-sm" id="btn-export-csv">导出 CSV</button>
+            <button class="btn btn-ghost btn-sm" id="btn-clear-devices">清空</button>
+          </div>
+        </div>
+
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th class="col-check"><input type="checkbox" id="chk-select-all" /></th>
+                <th>编号</th>
+                <th>来源</th>
+                <th>IP 地址</th>
+                <th>MAC / ID</th>
+                <th>设备类型</th>
+                <th>固件版本</th>
+                <th>配网</th>
+                <th>网关 / 掩码</th>
+                <th>MQTT 服务器</th>
+                <th>4G / 空间</th>
+                <th class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody id="device-tbody">
+              <tr class="empty-row">
+                <td colspan="12">
+                  <div class="empty-state">
+                    <p>尚未发现终端设备</p>
+                    <small>点击顶部“扫描全部”搜索局域网与已配置的跨网段，或在顶部输入框直接输入 CIDR 网段进行跨网段探测</small>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 2: CUSTOM SUBNETS & NICS -->
+      <section class="tab-panel" id="tab-subnets">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>自定义跨网段目标</h3>
+                <p class="muted">支持 CIDR（192.168.10.0/24）、IP 范围（10.0.1.1-254 / 10.0.1.1-10.0.2.50）、单 IP 或逗号组合</p>
+              </div>
+            </div>
+            <div class="form-row-inline">
+              <input type="text" id="subnet-name" placeholder="备注名称（如：2号楼VLAN）" />
+              <input type="text" id="subnet-expr" placeholder="网段表达式，如 192.168.20.0/24" />
+              <input type="number" id="subnet-port" placeholder="9528" value="9528" style="width:92px" title="终端 UDP 端口" />
+              <button class="btn btn-primary" id="btn-add-subnet">添加</button>
+            </div>
+            <div class="validation-hint" id="subnet-validate-hint"></div>
+
+            <div class="subnet-list" id="subnet-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>本机活动网卡（多网卡控制）</h3>
+                <p class="muted">不勾选任何网卡时默认使用全部活动 IPv4 网卡发送局域网广播；勾选特定网卡可屏蔽 Docker / 虚拟机虚拟网卡干扰</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btn-refresh-nics">刷新网卡</button>
+            </div>
+            <div class="nic-list" id="nic-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: FIRMWARE UPGRADE -->
+      <section class="tab-panel" id="tab-upgrade">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>本地 HTTP 固件仓库</h3>
+                <p class="muted mono" id="fw-dir-label">目录: —</p>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-secondary btn-sm" id="btn-pick-fw-dir">切换目录</button>
+                <button class="btn btn-primary btn-sm" id="btn-import-fw">添加固件文件</button>
+                <input type="file" id="web-file-upload" multiple class="hidden" />
+                <button class="btn btn-ghost btn-sm" id="btn-refresh-fw">刷新</button>
+              </div>
+            </div>
+            <div class="fw-file-list" id="fw-file-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>下发本地 / 跨网段升级</h3>
+                <p class="muted">设备通过 HTTP 从本机拉取升级脚本与固件包，升级期间无需外部升级服务器</p>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label>目标设备（请在“设备管理”勾选）</label>
+                <div class="selected-chips" id="upgrade-target-chips">未选择设备</div>
+              </div>
+              <div class="field">
+                <label>升级引导脚本（通常为 comUpgrade）</label>
+                <select id="upgrade-script-select"></select>
+              </div>
+              <div class="field">
+                <label>主固件包（如 bfzd.*.tar.bz2 / xhht.*.tar.bz2）</label>
+                <select id="upgrade-pkg-select"></select>
+              </div>
+              <div class="field">
+                <label>本机 HTTP 升级服务器 IP（供终端访问）</label>
+                <div class="input-with-btn">
+                  <input type="text" id="upgrade-server-ip" placeholder="留空则按路由自动探测本机出口 IP" />
+                  <button class="btn btn-secondary btn-sm" id="btn-auto-detect-ip">自动探测</button>
+                </div>
+                <small class="muted">跨网段或经 VPN 升级时，请确保终端能访问该本机 IP 的 HTTP 端口（默认 6900）</small>
+              </div>
+              <div class="field">
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="chk-upgrade-bcast-ack" />
+                  <span>兼容极老固件：要求终端使用广播回执（跨网段请保持关闭）</span>
+                </label>
+              </div>
+              <div class="field">
+                <button class="btn btn-primary btn-lg" id="btn-start-upgrade">开始升级所选终端</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mt-16">
+          <div class="card-header">
+            <h3>升级进度与回执监控</h3>
+            <button class="btn btn-ghost btn-sm" id="btn-clear-upgrades">清空记录</button>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>设备 ID</th>
+                <th>设备 IP</th>
+                <th>升级源</th>
+                <th>固件包</th>
+                <th>进度</th>
+                <th>当前状态</th>
+                <th>更新时间</th>
+              </tr>
+            </thead>
+            <tbody id="upgrade-tasks-tbody">
+              <tr class="empty-row"><td colspan="7"><div class="empty-state"><small>暂无升级任务</small></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 4: REMOTE OPS & 4G -->
+      <section class="tab-panel" id="tab-ops">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>远程命令执行与 4G 模块运维</h3>
+              <p class="muted">通过 UDP 单播直连终端执行 Shell 指令（支持跨网段返回 stdout/stderr）</p>
+            </div>
+          </div>
+          <div class="field">
+            <label>已选目标设备</label>
+            <div class="selected-chips" id="ops-target-chips">未选择设备（请先在“设备管理”中勾选）</div>
+          </div>
+          <div class="quick-cmds">
+            <span class="muted">快捷命令：</span>
+            <button class="btn btn-secondary btn-sm" data-cmd="reboot4g">重启 4G 模块 (PB3)</button>
+            <button class="btn btn-secondary btn-sm" data-cmd="/sbin/reboot">重启终端</button>
+            <button class="btn btn-secondary btn-sm" data-cmd="ifconfig; route -n">查看网络/路由</button>
+            <button class="btn btn-secondary btn-sm" data-cmd="uptime; free; df -h /">系统负载与磁盘</button>
+            <button class="btn btn-secondary btn-sm" data-cmd="cat /root/app/version; echo ''; cat /root/app/DeviceConfig.ini">查看配置与版本</button>
+          </div>
+          <div class="form-row-inline mt-12">
+            <input type="text" id="ops-cmdline" class="mono" placeholder="输入要在所选终端执行的 Linux Shell 命令..." />
+            <button class="btn btn-primary" id="btn-run-cmd">执行命令</button>
+          </div>
+          <pre class="terminal-output" id="ops-output">等待执行命令...</pre>
+        </div>
+      </section>
+
+      <!-- TAB 5: SETTINGS & LOGS -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>网络与扫描引擎设置</h3>
+              <button class="btn btn-primary btn-sm" id="btn-save-settings">保存并生效</button>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label>本机 UDP 接收端口</label>
+                <input type="number" id="set-client-port" />
+              </div>
+              <div class="field">
+                <label>终端 UDP 目标端口</label>
+                <input type="number" id="set-device-port" />
+              </div>
+              <div class="field">
+                <label>本地 HTTP 固件服务端口</label>
+                <input type="number" id="set-http-port" />
+              </div>
+              <div class="field">
+                <label>默认升级服务器 IP 覆盖（可选）</label>
+                <input type="text" id="set-override-ip" placeholder="留空自动探测" />
+              </div>
+              <div class="field">
+                <label>跨网段并发协程数</label>
+                <input type="number" id="set-concurrency" />
+              </div>
+              <div class="field">
+                <label>跨网段发包速率（包/秒）</label>
+                <input type="number" id="set-rate" />
+              </div>
+              <div class="field">
+                <label>发包后等待响应超时（ms）</label>
+                <input type="number" id="set-timeout" />
+              </div>
+            </div>
+            <div class="checkbox-stack mt-12">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="set-multicast" />
+                <span>启用组播发现（230.1.1.2:40001 / 230.1.1.1:40000）</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="set-directed-bcast" />
+                <span>扫描自定义 CIDR 时同时发送定向广播地址（如 .255）</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="set-rewrite-port" />
+                <span>使用非 6900 端口时自动适配 comUpgrade 脚本内的端口变量</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>运行日志</h3>
+              <button class="btn btn-ghost btn-sm" id="btn-clear-logs">清空日志</button>
+            </div>
+            <div class="log-box mono" id="log-box"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Device Config / Batch Modify -->
+  <div class="modal-backdrop hidden" id="config-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3 id="config-modal-title">配置终端参数</h3>
+          <p class="muted" id="config-modal-sub">修改后终端将自动保存并重启（约需 30 秒）</p>
+        </div>
+        <button class="icon-btn" id="btn-close-config">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid-2">
+          <div class="field">
+            <label>配网模式</label>
+            <select id="cfg-autoip">
+              <option value="">保持原样（不修改）</option>
+              <option value="0">手动静态 IP (static)</option>
+              <option value="1">自动获取 IP (DHCP)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label id="cfg-ip-label">设备 IP 地址</label>
+            <input type="text" id="cfg-ip" placeholder="如 192.168.10.100" />
+          </div>
+          <div class="field" id="cfg-seq-wrap">
+            <label class="checkbox-inline" style="margin-top: 24px">
+              <input type="checkbox" id="cfg-seq-ip" checked />
+              <span>批量配网时 IP 逐台递增 (+1)</span>
+            </label>
+          </div>
+          <div class="field">
+            <label>子网掩码 (netMask)</label>
+            <input type="text" id="cfg-mask" placeholder="如 255.255.255.0" />
+          </div>
+          <div class="field">
+            <label>默认网关 (gw)</label>
+            <input type="text" id="cfg-gw" placeholder="如 192.168.10.1" />
+          </div>
+          <div class="field">
+            <label id="cfg-name-label">设备编号 / 名称 (name)</label>
+            <input type="text" id="cfg-name" placeholder="留空不修改" />
+          </div>
+          <div class="field">
+            <label>MQTT 服务器地址</label>
+            <input type="text" id="cfg-mqtt-addr" placeholder="留空不修改" />
+          </div>
+          <div class="field">
+            <label>MQTT 端口</label>
+            <input type="text" id="cfg-mqtt-port" placeholder="如 21883" />
+          </div>
+          <div class="field">
+            <label>SIP 服务器地址</label>
+            <input type="text" id="cfg-sip-addr" placeholder="留空不修改" />
+          </div>
+          <div class="field">
+            <label>SIP 端口</label>
+            <input type="text" id="cfg-sip-port" placeholder="如 5060" />
+          </div>
+          <div class="field">
+            <label>SIP 账号</label>
+            <input type="text" id="cfg-sip-account" placeholder="留空不修改" />
+          </div>
+          <div class="field">
+            <label>SIP 密码</label>
+            <input type="text" id="cfg-sip-pass" placeholder="留空不修改" />
+          </div>
+          <div class="field">
+            <label>SIP 域名</label>
+            <input type="text" id="cfg-sip-domain" placeholder="留空不修改" />
+          </div>
+          <div class="field">
+            <label>心跳检测主机 (check_host)</label>
+            <input type="text" id="cfg-check-host" placeholder="如 114.114.114.114" />
+          </div>
+        </div>
+        <div class="batch-preview hidden" id="cfg-batch-preview"></div>
+        <div class="modify-results hidden" id="cfg-results"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="btn-cancel-config">取消</button>
+        <button class="btn btn-primary" id="btn-submit-config">下发配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Device Details & 4G Info -->
+  <div class="modal-backdrop hidden" id="detail-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="detail-title">设备详细信息</h3>
+        <button class="icon-btn" id="btn-close-detail">&times;</button>
+      </div>
+      <div class="modal-body" id="detail-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="btn-detail-ok">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="./bridge.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
