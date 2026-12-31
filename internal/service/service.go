@@ -94,12 +94,13 @@ type UpgradeTaskState struct {
 
 // ExecResult reports remote command output for a single device.
 type ExecResult struct {
-	ID       string `json:"id"`
-	TargetIP string `json:"targetIP"`
-	Success  bool   `json:"success"`
-	Result   string `json:"result"`
-	Output   string `json:"output"`
-	Error    string `json:"error,omitempty"`
+	ID         string `json:"id"`
+	TargetIP   string `json:"targetIP"`
+	Success    bool   `json:"success"`
+	Result     string `json:"result"`
+	Output     string `json:"output"`
+	Error      string `json:"error,omitempty"`
+	ReceivedAt string `json:"receivedAt"`
 }
 
 // Service is the unified application backend shared by Desktop GUI (Wails) and Web/CLI modes.
@@ -838,19 +839,25 @@ func (s *Service) ExecCommandBatch(ctx context.Context, devices []DeviceRef, cmd
 			ack, err := s.engine.ExecCommand(ctx, dev.ID, dev.TargetIP, cmdLine, timeout)
 			if err != nil {
 				results[idx] = ExecResult{
-					ID:       dev.ID,
-					TargetIP: dev.TargetIP,
-					Success:  false,
-					Error:    err.Error(),
+					ID:         dev.ID,
+					TargetIP:   dev.TargetIP,
+					Success:    false,
+					Error:      err.Error(),
+					ReceivedAt: time.Now().Format("15:04:05"),
 				}
 				return
 			}
+			recvAt := ack.ReceivedAt
+			if recvAt.IsZero() {
+				recvAt = time.Now()
+			}
 			results[idx] = ExecResult{
-				ID:       dev.ID,
-				TargetIP: dev.TargetIP,
-				Success:  ack.Result == "0",
-				Result:   ack.Result,
-				Output:   ack.RetInfo,
+				ID:         dev.ID,
+				TargetIP:   dev.TargetIP,
+				Success:    ack.Result == "0",
+				Result:     ack.Result,
+				Output:     ack.RetInfo,
+				ReceivedAt: recvAt.Format("15:04:05"),
 			}
 		}(i, d)
 	}

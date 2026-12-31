@@ -1558,10 +1558,24 @@
         <span class="term-cmd-text">${esc(cmdLine)}</span>
         <span class="term-dur">执行中...</span>
       </div>
-      <pre class="term-out-body muted-line">正在等待 ${devs.length} 台终端回执...</pre>
+      <div class="term-out-line term-pending-line">
+        <span class="term-ts">[${esc(ts)}]</span>
+        <span class="term-out-text muted-line">正在等待 ${devs.length} 台终端回执...</span>
+      </div>
     `;
     screen.appendChild(entryEl);
     screen.scrollTop = screen.scrollHeight;
+
+    function appendOutputLines(resTs, rawText, extraClass = "") {
+      const lines = String(rawText ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
+      for (const line of lines) {
+        const row = document.createElement("div");
+        row.className = "term-out-line";
+        row.innerHTML = `<span class="term-ts">[${esc(resTs)}]</span><span class="term-out-text ${extraClass}">${esc(line)}</span>`;
+        entryEl.appendChild(row);
+        state.opsTranscript.push(`[${resTs}] ${line}`);
+      }
+    }
 
     state.opsRunning = true;
     $("btn-run-cmd").disabled = true;
@@ -1569,9 +1583,11 @@
 
     try {
       const results = await Bridge.execCommandBatch(toDeviceRefs(devs), actualCmd, 12);
+      const fallbackTs = new Date().toTimeString().slice(0, 8);
       const elapsed = Math.round(performance.now() - t0);
       entryEl.querySelector(".term-dur").textContent = `${elapsed}ms`;
-      entryEl.querySelector(".term-out-body").remove();
+      const pending = entryEl.querySelector(".term-pending-line");
+      if (pending) pending.remove();
 
       state.opsTranscript.push(`[${ts}] ${promptSnapshot} ${cmdLine}`);
 
@@ -1586,39 +1602,33 @@
       }
 
       for (const r of results) {
+        const resTs = r.receivedAt || fallbackTs;
         const devObj = state.devices.get(String(r.id || "").toUpperCase());
         const devLabel = devObj && devObj.name ? `${devObj.name} · ${r.targetIP}` : `${r.id} · ${r.targetIP}`;
         if (results.length > 1 || !r.success) {
           const hdrEl = document.createElement("div");
           hdrEl.className = `term-dev-hdr ${r.success ? "" : "fail"}`;
-          hdrEl.textContent = `── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`;
+          hdrEl.innerHTML = `<span class="term-ts">[${esc(resTs)}]</span><span>── [${esc(devLabel)}] ${r.success ? "OK" : "FAIL"} ──</span>`;
           entryEl.appendChild(hdrEl);
-          state.opsTranscript.push(`── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`);
+          state.opsTranscript.push(`[${resTs}] ── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`);
         }
 
-        const outEl = document.createElement("pre");
         if (r.error) {
-          outEl.className = "term-out-body err";
-          outEl.textContent = `错误: ${r.error}`;
-          state.opsTranscript.push(`错误: ${r.error}`);
+          appendOutputLines(resTs, `错误: ${r.error}`, "err");
         } else if (r.output && r.output.trim() !== "") {
-          outEl.className = "term-out-body";
-          outEl.textContent = r.output.replace(/\n$/, "");
-          state.opsTranscript.push(r.output.replace(/\n$/, ""));
+          appendOutputLines(resTs, r.output, "");
         } else {
-          outEl.className = "term-out-body muted-line";
-          outEl.textContent = "(命令执行成功，无输出)";
-          state.opsTranscript.push("(命令执行成功，无输出)");
+          appendOutputLines(resTs, "(命令执行成功，无输出)", "muted-line");
         }
-        entryEl.appendChild(outEl);
       }
       state.opsTranscript.push("");
     } catch (err) {
+      const errTs = new Date().toTimeString().slice(0, 8);
       entryEl.querySelector(".term-dur").textContent = "异常";
-      const body = entryEl.querySelector(".term-out-body");
-      body.className = "term-out-body err";
-      body.textContent = "执行异常: " + err.message;
-      state.opsTranscript.push(`执行异常: ${err.message}`, "");
+      const pending = entryEl.querySelector(".term-pending-line");
+      if (pending) pending.remove();
+      appendOutputLines(errTs, `执行异常: ${err.message}`, "err");
+      state.opsTranscript.push("");
     } finally {
       state.opsRunning = false;
       $("btn-run-cmd").disabled = false;
