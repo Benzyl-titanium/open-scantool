@@ -768,7 +768,7 @@
       ["配置 IP", d.ip],
       ["子网掩码", d.netMask],
       ["默认网关", d.gw],
-      ["DHCP服务", d.autoip === "1" ? "启用" : "禁用"],
+      ["DHCP（自动获取 IP）", d.autoip === "1" ? "启用" : "禁用"],
       ["发现来源", `${d.discoveryMode} (${d.subnetTag || ""})`],
       ["剩余存储空间", formatKB(d.size)],
       ["序列号 (SN)", d.sn],
