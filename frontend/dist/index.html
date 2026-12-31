@@ -523,6 +523,24 @@
     </div>
   </div>
 
+  <!-- Modal: Themed Confirm Dialog (replaces native GTK/browser window.confirm) -->
+  <div class="modal-backdrop hidden" id="confirm-modal" style="z-index: 250">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="confirm-title">确认操作</h3>
+        <button class="icon-btn" id="btn-close-confirm">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message" class="confirm-message"></p>
+        <div id="confirm-detail" class="confirm-detail mono hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="btn-confirm-cancel">取消</button>
+        <button class="btn btn-danger" id="btn-confirm-ok">确认</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-container" id="toast-container"></div>
 
   <script src="./bridge.js"></script>

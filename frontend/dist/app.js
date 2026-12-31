@@ -26,6 +26,45 @@
     setTimeout(() => el.remove(), 3800);
   }
 
+  let activeConfirmResolve = null;
+  function closeConfirmModal(accepted) {
+    $("confirm-modal").classList.add("hidden");
+    const resolve = activeConfirmResolve;
+    activeConfirmResolve = null;
+    if (resolve) resolve(!!accepted);
+  }
+
+  function showConfirmModal({ title = "确认操作", message = "", detail = "", confirmText = "确认", danger = true } = {}) {
+    if (activeConfirmResolve) closeConfirmModal(false);
+    $("confirm-title").textContent = title;
+    $("confirm-message").textContent = message;
+    const detEl = $("confirm-detail");
+    if (detail) {
+      detEl.textContent = detail;
+      detEl.classList.remove("hidden");
+    } else {
+      detEl.textContent = "";
+      detEl.classList.add("hidden");
+    }
+    const okBtn = $("btn-confirm-ok");
+    okBtn.textContent = confirmText;
+    okBtn.className = `btn ${danger ? "btn-danger" : "btn-primary"}`;
+    $("confirm-modal").classList.remove("hidden");
+    return new Promise((resolve) => {
+      activeConfirmResolve = resolve;
+    });
+  }
+
+  $("btn-confirm-ok").addEventListener("click", () => closeConfirmModal(true));
+  $("btn-confirm-cancel").addEventListener("click", () => closeConfirmModal(false));
+  $("btn-close-confirm").addEventListener("click", () => closeConfirmModal(false));
+  $("confirm-modal").addEventListener("click", (e) => {
+    if (e.target === $("confirm-modal")) closeConfirmModal(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && activeConfirmResolve) closeConfirmModal(false);
+  });
+
   function esc(str) {
     return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
@@ -1369,9 +1408,18 @@
     });
 
     box.querySelectorAll(".btn-cmd-exec").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const confirmMsg = btn.dataset.confirm;
-        if (confirmMsg && !window.confirm(confirmMsg)) return;
+        if (confirmMsg) {
+          const ok = await showConfirmModal({
+            title: "高危操作确认",
+            message: confirmMsg,
+            detail: btn.dataset.cmd || "",
+            confirmText: "确认执行",
+            danger: true,
+          });
+          if (!ok) return;
+        }
         executeTerminalCommand(btn.dataset.cmd || "");
       });
     });

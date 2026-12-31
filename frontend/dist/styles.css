@@ -843,6 +843,29 @@ input:focus, select:focus { border-color: var(--primary); }
 .modal-wide {
   width: 740px;
 }
+.modal-sm {
+  width: 460px;
+}
+.confirm-message {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.confirm-detail {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 180px;
+  overflow: auto;
+}
 .modal-section {
   display: flex;
   flex-direction: column;
