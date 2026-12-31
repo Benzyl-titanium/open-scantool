@@ -114,8 +114,16 @@
 
     const all = Array.from(state.devices.values());
     $("nav-device-count").textContent = all.length;
+    const onlineCnt = all.filter((d) => !!d.online).length;
+    const cachedCnt = all.length - onlineCnt;
+    const summaryEl = $("device-stats-summary");
+    if (summaryEl) {
+      summaryEl.textContent = all.length === 0 ? "" : `在线 ${onlineCnt} · 缓存 ${cachedCnt}`;
+    }
 
     const filtered = all.filter((d) => {
+      if (scope === "online" && !d.online) return false;
+      if (scope === "cached" && d.online) return false;
       if (scope === "lan" && d.discoveryMode !== "lan" && d.discoveryMode !== "multicast" && d.discoveryMode !== "l2cross") return false;
       if (scope === "subnet" && d.discoveryMode !== "subnet") return false;
       if (!q) return true;
@@ -152,9 +160,16 @@
         ? `<span class="tag tag-ok">启用</span>`
         : `<span class="tag tag-static">禁用</span>`;
 
-      return `<tr class="${checked ? "selected" : ""}" data-id="${esc(key)}">
+      const isOnline = !!d.online;
+      const statusDot = isOnline
+        ? `<span class="dev-status-dot online" title="本次在线（${esc(d.lastSeenText || "")}）"></span>`
+        : `<span class="dev-status-dot cached" title="历史缓存（上次在线: ${esc(d.lastSeenText || "未知")}）"></span>`;
+      const cacheBadge = isOnline ? "" : `<span class="tag tag-cached" title="来自本地持久化缓存，本次尚未扫描到">缓存</span>`;
+      const rowClasses = [checked ? "selected" : "", isOnline ? "" : "cached-row"].filter(Boolean).join(" ");
+
+      return `<tr class="${rowClasses}" data-id="${esc(key)}">
         <td class="col-check"><input type="checkbox" class="row-chk" data-id="${esc(key)}" ${checked ? "checked" : ""} /></td>
-        <td><strong>${esc(d.name || "—")}</strong></td>
+        <td><span class="dev-name-cell">${statusDot}<strong>${esc(d.name || "—")}</strong>${cacheBadge}</span></td>
         <td>${modeTag}</td>
         <td class="mono">${esc(effIP)}${ipDiff}</td>
         <td class="mono" style="font-size:11.5px">${esc(d.gw || "—")}<div class="muted">${esc(d.netMask || "")}</div></td>
@@ -167,6 +182,7 @@
         <td class="col-actions">
           <button class="btn btn-ghost btn-sm btn-row-cfg" data-id="${esc(key)}">配置</button>
           <button class="btn btn-ghost btn-sm btn-row-detail" data-id="${esc(key)}">详情</button>
+          <button class="btn btn-ghost btn-sm btn-row-remove" data-id="${esc(key)}" title="移除此条记录">&times;</button>
         </td>
       </tr>`;
     }).join("");
@@ -192,6 +208,18 @@
       btn.addEventListener("click", () => {
         const d = state.devices.get(btn.dataset.id);
         if (d) openDetailModal(d);
+      });
+    });
+
+    tbody.querySelectorAll(".btn-row-remove").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.id;
+        const d = state.devices.get(id);
+        await Bridge.removeDevice(id);
+        state.devices.delete(id);
+        state.selectedIds.delete(id);
+        renderDevices();
+        toast(`已移除设备 ${d?.name || id}`, "info");
       });
     });
 

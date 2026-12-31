@@ -111,7 +111,8 @@ type Device struct {
 	Op                string     `json:"op"`
 
 	// Runtime discovery metadata (not from device JSON)
-	DiscoveryMode string    `json:"discoveryMode"` // "lan", "multicast", "subnet"
+	Online        bool      `json:"online"`        // true = responded in current session; false = loaded from disk cache
+	DiscoveryMode string    `json:"discoveryMode"` // "lan", "multicast", "l2cross", "subnet"
 	SubnetTag     string    `json:"subnetTag"`     // Which custom subnet/NIC found this device
 	LastSeen      time.Time `json:"lastSeen"`
 	LastSeenText  string    `json:"lastSeenText"`

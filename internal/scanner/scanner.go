@@ -245,6 +245,7 @@ func (e *Engine) handleIncoming(payload []byte, srcIP, transport string) {
 		}
 
 		e.mu.Lock()
+		dev.Online = true
 		tag := e.ipToSubnetTag[srcIP]
 		if tag != "" {
 			dev.DiscoveryMode = "subnet"
@@ -334,7 +335,22 @@ func (e *Engine) ClearDevices() {
 	e.mu.Unlock()
 }
 
-// LoadDevices restores previously persisted devices into the engine cache.
+// RemoveDevice deletes a single device by ID from the discovered device table.
+func (e *Engine) RemoveDevice(id string) bool {
+	key := strings.ToUpper(strings.TrimSpace(id))
+	if key == "" {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.devices[key]; !ok {
+		return false
+	}
+	delete(e.devices, key)
+	return true
+}
+
+// LoadDevices restores previously persisted devices into the engine cache (marked as cached/offline until heard again).
 func (e *Engine) LoadDevices(devs []protocol.Device) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -346,6 +362,7 @@ func (e *Engine) LoadDevices(devs []protocol.Device) {
 		if key == "" {
 			continue
 		}
+		d.Online = false
 		if d.TypeLabel == "" && d.Type != "" {
 			d.TypeLabel = protocol.LookupDeviceType(d.Type).Label
 		}

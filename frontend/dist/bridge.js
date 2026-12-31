@@ -49,6 +49,11 @@
     async clearDevices() {
       return isWails ? window.go.main.App.ClearDevices() : apiFetch("/api/devices", { method: "DELETE" });
     },
+    async removeDevice(id) {
+      return isWails
+        ? window.go.main.App.RemoveDevice(id)
+        : apiFetch(`/api/devices?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
     async getScanProgress() {
       return isWails ? window.go.main.App.GetScanProgress() : apiFetch("/api/scan/progress");
     },

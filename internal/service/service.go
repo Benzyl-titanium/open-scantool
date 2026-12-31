@@ -427,6 +427,15 @@ func (s *Service) ClearDevices() {
 	s.persistDevicesNow()
 }
 
+// RemoveDevice removes a single device by ID and persists the updated list.
+func (s *Service) RemoveDevice(id string) bool {
+	removed := s.engine.RemoveDevice(id)
+	if removed {
+		s.persistDevicesNow()
+	}
+	return removed
+}
+
 // ScanProgress returns current scan progress.
 func (s *Service) ScanProgress() scanner.ScanProgress {
 	return s.engine.Progress()
@@ -606,6 +615,7 @@ func (s *Service) BatchModify(ctx context.Context, req BatchModifyRequest) ([]Mo
 					dev.CheckHost = *cfg.CheckHost
 				}
 				now := time.Now()
+				dev.Online = true
 				dev.LastSeen = now
 				dev.LastSeenText = now.Format("2006-01-02 15:04:05")
 			}); found {

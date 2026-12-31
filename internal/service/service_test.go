@@ -116,7 +116,7 @@ func TestPersistenceAcrossRestarts(t *testing.T) {
 	if err := svc1.StartScan(context.Background(), "subnets", true); err != nil {
 		t.Fatalf("StartScan: %v", err)
 	}
-	if got := svc1.Devices(); len(got) != 1 || got[0].SN != "ls20://AABBCCDDEE01" {
+	if got := svc1.Devices(); len(got) != 1 || got[0].SN != "ls20://AABBCCDDEE01" || !got[0].Online {
 		t.Fatalf("unexpected scanned devices: %+v", got)
 	}
 
@@ -166,8 +166,8 @@ func TestPersistenceAcrossRestarts(t *testing.T) {
 		t.Fatalf("expected 1 restored device, got %d", len(devs2))
 	}
 	if devs2[0].ID != "AA:BB:CC:DD:EE:01" || devs2[0].SN != "ls20://AABBCCDDEE01" ||
-		devs2[0].Gateway != newGW || devs2[0].Name != newName {
-		t.Fatalf("restored device mismatch: %+v", devs2[0])
+		devs2[0].Gateway != newGW || devs2[0].Name != newName || devs2[0].Online {
+		t.Fatalf("restored device mismatch (expected Online=false for cached): %+v", devs2[0])
 	}
 
 	tasks2 := svc2.GetUpgradeTasks()
@@ -179,8 +179,10 @@ func TestPersistenceAcrossRestarts(t *testing.T) {
 		t.Fatalf("expected persisted logs to be restored")
 	}
 
-	// Clear operations must also persist across restart
-	svc2.ClearDevices()
+	// Single-device removal and clear operations must persist across restart
+	if !svc2.RemoveDevice("AA:BB:CC:DD:EE:01") {
+		t.Fatalf("expected RemoveDevice to return true")
+	}
 	svc2.ClearUpgradeTasks()
 	svc2.ClearLogs()
 	svc2.Shutdown()

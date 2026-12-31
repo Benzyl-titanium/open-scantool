@@ -84,6 +84,10 @@ func (a *App) ClearDevices() {
 	a.svc.ClearDevices()
 }
 
+func (a *App) RemoveDevice(id string) bool {
+	return a.svc.RemoveDevice(id)
+}
+
 func (a *App) GetScanProgress() scanner.ScanProgress {
 	return a.svc.ScanProgress()
 }

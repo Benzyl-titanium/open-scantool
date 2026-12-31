@@ -96,7 +96,9 @@
           <div class="toolbar-left">
             <input type="search" id="device-search" class="search-input" placeholder="筛选 IP / 网关 / MAC / 编号 / 类型 / 序列号 / 网段标签..." />
             <select id="device-scope-filter" class="select-input">
-              <option value="all">全部来源</option>
+              <option value="all">全部设备</option>
+              <option value="online">仅本次在线</option>
+              <option value="cached">仅历史缓存</option>
               <option value="lan">仅局域网</option>
               <option value="subnet">仅跨网段</option>
             </select>
@@ -104,6 +106,7 @@
               <input type="checkbox" id="chk-clear-before" />
               <span>扫描前清空</span>
             </label>
+            <span class="device-stats-summary muted" id="device-stats-summary"></span>
           </div>
           <div class="toolbar-right">
             <span class="selected-hint" id="selected-count">已选 0 台</span>

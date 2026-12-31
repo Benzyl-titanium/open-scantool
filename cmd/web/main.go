@@ -224,6 +224,11 @@ func registerAPI(mux *http.ServeMux, svc *service.Service) {
 
 	mux.HandleFunc("/api/devices", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
+			if id := strings.TrimSpace(r.URL.Query().Get("id")); id != "" {
+				removed := svc.RemoveDevice(id)
+				writeJSON(w, http.StatusOK, map[string]bool{"ok": removed})
+				return
+			}
 			svc.ClearDevices()
 			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 			return

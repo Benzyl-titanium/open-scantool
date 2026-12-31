@@ -314,8 +314,18 @@ input:focus, select:focus { border-color: var(--primary); }
 }
 .data-table tbody tr:hover { background: rgba(59, 130, 246, 0.06); }
 .data-table tbody tr.selected { background: rgba(59, 130, 246, 0.14); }
+.data-table tbody tr.cached-row { opacity: 0.72; }
+.data-table tbody tr.cached-row:hover { opacity: 0.96; }
 .col-check { width: 36px; text-align: center; }
-.col-actions { width: 120px; }
+.col-actions { width: 158px; }
+.dev-name-cell { display: inline-flex; align-items: center; gap: 6px; }
+.dev-status-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.dev-status-dot.online { background: var(--success); box-shadow: 0 0 6px rgba(16, 185, 129, 0.65); }
+.dev-status-dot.cached { background: #64748b; }
+.tag-cached { background: rgba(100, 116, 139, 0.18); color: #94a3b8; font-size: 10px; padding: 1px 5px; }
+.device-stats-summary { font-size: 12px; white-space: nowrap; }
+.btn-row-remove { color: var(--text-muted); padding: 0 7px; }
+.btn-row-remove:hover { color: var(--danger) !important; border-color: rgba(239, 68, 68, 0.45) !important; }
 
 .empty-state {
   text-align: center;
