@@ -843,7 +843,7 @@ func (s *Service) ExecCommandBatch(ctx context.Context, devices []DeviceRef, cmd
 					TargetIP:   dev.TargetIP,
 					Success:    false,
 					Error:      err.Error(),
-					ReceivedAt: time.Now().Format("15:04:05"),
+					ReceivedAt: time.Now().Format("15:04:05.000"),
 				}
 				return
 			}
@@ -857,7 +857,7 @@ func (s *Service) ExecCommandBatch(ctx context.Context, devices []DeviceRef, cmd
 				Success:    ack.Result == "0",
 				Result:     ack.Result,
 				Output:     ack.RetInfo,
-				ReceivedAt: recvAt.Format("15:04:05"),
+				ReceivedAt: recvAt.Format("15:04:05.000"),
 			}
 		}(i, d)
 	}

@@ -16,6 +16,7 @@
     opsHistoryIdx: -1,
     opsDraftInput: "",
     opsTranscript: [], // plain text lines for copy/export
+    opsLineNo: 0,
     sortKey: "ip",
     sortDir: "asc",
   };
@@ -148,7 +149,7 @@
       renderSelectedChips();
       renderOpsQuickDeviceSelect();
       renderOpsCommandLibrary();
-      setTimeout(() => $("ops-cmdline").focus(), 40);
+      setTimeout(() => focusActiveInlineInput(), 40);
     }
   }
 
@@ -1388,22 +1389,127 @@
     ];
   }
 
-  function updateOpsPromptUI() {
+  function nowMsTimestamp() {
+    const d = new Date();
+    const pad = (n, w = 2) => String(n).padStart(w, "0");
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+  }
+
+  function getOpsPromptParts() {
     const devs = getSelectedDevices();
-    const cwdDisplay = state.opsCwd || "~";
-    let hostLabel = "device";
+    const cwd = state.opsCwd || "~";
+    let host = "device";
     let titleText = "root@未选择设备 — UDP:9528 免密终端";
     if (devs.length === 1) {
       const d = devs[0];
       const ip = d.sourceIP && d.sourceIP !== "0.0.0.0" ? d.sourceIP : d.ip;
-      hostLabel = d.name || ip || d.id;
-      titleText = `root@${hostLabel} (${ip}) : ${cwdDisplay} — UDP:9528 免密终端`;
+      host = d.name || ip || d.id;
+      titleText = `root@${host} (${ip}) ${cwd}> — UDP:9528 免密终端`;
     } else if (devs.length > 1) {
-      hostLabel = `batch:${devs.length}台`;
-      titleText = `root@批量会话 (${devs.length} 台设备) : ${cwdDisplay} — UDP:9528 免密终端`;
+      host = `batch:${devs.length}台`;
+      titleText = `root@批量会话 (${devs.length} 台设备) ${cwd}> — UDP:9528 免密终端`;
     }
-    $("ops-prompt").textContent = `root@${hostLabel}:${cwdDisplay}#`;
-    $("ops-term-title").textContent = titleText;
+    return {
+      user: "root",
+      host,
+      cwd,
+      plain: `root@${host} ${cwd}>`,
+      html: `<span class="term-ps1-rich"><span class="ps-user">root</span><span class="ps-at">@</span><span class="ps-host">${esc(host)}</span><span class="ps-cwd">${esc(cwd)}</span><span class="ps-arrow">&gt;</span></span>`,
+      titleText,
+    };
+  }
+
+  function updateOpsPromptUI() {
+    const p = getOpsPromptParts();
+    $("ops-term-title").textContent = p.titleText;
+    const activeRow = $("ops-output")?.querySelector(".term-active-row");
+    if (activeRow) {
+      const psEl = activeRow.querySelector(".term-ps1-slot");
+      if (psEl) psEl.innerHTML = p.html;
+    }
+  }
+
+  function focusActiveInlineInput() {
+    const inp = $("ops-output")?.querySelector(".term-inline-input");
+    if (inp && !inp.disabled) {
+      inp.focus();
+      return true;
+    }
+    $("ops-cmdline")?.focus();
+    return false;
+  }
+
+  function bindTerminalKeyHandler(inputEl, sourceMode) {
+    inputEl.addEventListener("keydown", (e) => {
+      const hist = state.config?.cmdHistory || [];
+      if (e.key === "Enter") {
+        e.preventDefault();
+        executeTerminalCommand(inputEl.value, sourceMode);
+      } else if (e.key === "ArrowUp") {
+        if (!hist.length) return;
+        e.preventDefault();
+        if (state.opsHistoryIdx === -1) {
+          state.opsDraftInput = inputEl.value;
+          state.opsHistoryIdx = hist.length - 1;
+        } else if (state.opsHistoryIdx > 0) {
+          state.opsHistoryIdx--;
+        }
+        inputEl.value = hist[state.opsHistoryIdx] || "";
+        const len = inputEl.value.length;
+        inputEl.setSelectionRange(len, len);
+      } else if (e.key === "ArrowDown") {
+        if (state.opsHistoryIdx === -1) return;
+        e.preventDefault();
+        if (state.opsHistoryIdx < hist.length - 1) {
+          state.opsHistoryIdx++;
+          inputEl.value = hist[state.opsHistoryIdx] || "";
+        } else {
+          state.opsHistoryIdx = -1;
+          inputEl.value = state.opsDraftInput || "";
+        }
+        const len = inputEl.value.length;
+        inputEl.setSelectionRange(len, len);
+      } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        clearTerminalScreen();
+      }
+    });
+  }
+
+  function createTermRow(ts, lineNo, cellHtml, extraRowClass = "") {
+    const row = document.createElement("div");
+    row.className = `term-row ${extraRowClass}`.trim();
+    row.innerHTML = `
+      <div class="term-gutter">
+        <span class="term-ts">[${esc(ts)}]</span>
+        <span class="term-lineno">${lineNo}</span>
+      </div>
+      <div class="term-cell">${cellHtml}</div>
+    `;
+    return row;
+  }
+
+  function mountActivePromptRow(preserveDraft = "") {
+    const screen = $("ops-output");
+    if (!screen) return;
+    const old = screen.querySelector(".term-active-row");
+    if (old) old.remove();
+
+    state.opsLineNo += 1;
+    const ts = nowMsTimestamp();
+    const p = getOpsPromptParts();
+    const row = createTermRow(
+      ts,
+      state.opsLineNo,
+      `<span class="term-ps1-slot">${p.html}</span><input type="text" class="term-inline-input mono" autocomplete="off" spellcheck="false" />`,
+      "term-active-row"
+    );
+    const inp = row.querySelector(".term-inline-input");
+    inp.value = preserveDraft;
+    bindTerminalKeyHandler(inp, "inline");
+    screen.appendChild(row);
+    screen.scrollTop = screen.scrollHeight;
+    return inp;
   }
 
   function renderOpsQuickDeviceSelect() {
@@ -1441,18 +1547,20 @@
     state.selectedIds.add(val);
     state.opsCwd = "";
     renderDevices();
-    $("ops-cmdline").focus();
+    focusActiveInlineInput();
   });
 
   function renderTerminalBanner() {
     const screen = $("ops-output");
-    screen.innerHTML = `<div class="term-banner"><strong>OpenScanTool Remote Shell</strong> — UDP:9528 免密 root 终端（支持跨网段单播回执）\n提示: Enter 执行 · ↑/↓ 翻阅命令历史 · Ctrl+L 或输入 clear 清屏 · 支持 cd 切换工作目录 · 右侧可一键执行常用命令</div>`;
+    screen.innerHTML = "";
     state.opsTranscript = [];
+    state.opsLineNo = 0;
+    mountActivePromptRow();
   }
 
   function clearTerminalScreen() {
     renderTerminalBanner();
-    $("ops-cmdline").focus();
+    focusActiveInlineInput();
   }
 
   $("btn-term-clear").addEventListener("click", clearTerminalScreen);
@@ -1483,11 +1591,12 @@
     toast("已导出终端会话日志", "ok");
   });
 
-  // Click empty area of terminal screen focuses command input (without interrupting text selection)
-  $("ops-output").addEventListener("click", () => {
+  // Click empty area of terminal screen focuses the inline prompt input (without interrupting text selection)
+  $("ops-output").addEventListener("click", (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains("term-inline-input")) return;
     const sel = window.getSelection();
     if (sel && sel.toString().length > 0) return;
-    $("ops-cmdline").focus();
+    focusActiveInlineInput();
   });
 
   function pushCommandHistory(cmd) {
@@ -1506,7 +1615,7 @@
     return `'${String(str).replace(/'/g, "'\\''")}'`;
   }
 
-  async function executeTerminalCommand(rawCmd) {
+  async function executeTerminalCommand(rawCmd, sourceMode = "bottom") {
     const cmdLine = String(rawCmd || "").trim();
     if (!cmdLine) return;
 
@@ -1527,10 +1636,10 @@
     }
 
     pushCommandHistory(cmdLine);
-    $("ops-cmdline").value = "";
+    if (sourceMode === "bottom") $("ops-cmdline").value = "";
 
-    const ts = new Date().toTimeString().slice(0, 8);
-    const promptSnapshot = $("ops-prompt").textContent;
+    const ts = nowMsTimestamp();
+    const promptParts = getOpsPromptParts();
     const screen = $("ops-output");
 
     // Detect `cd <dir>` to provide persistent working-directory feel across UDP calls
@@ -1549,31 +1658,48 @@
       actualCmd = `cd ${shellSingleQuote(state.opsCwd)} && ${cmdLine}`;
     }
 
-    const entryEl = document.createElement("div");
-    entryEl.className = "term-entry";
-    entryEl.innerHTML = `
-      <div class="term-cmd-line">
-        <span class="term-ts">[${esc(ts)}]</span>
-        <span class="term-ps1">${esc(promptSnapshot)}</span>
-        <span class="term-cmd-text">${esc(cmdLine)}</span>
-        <span class="term-dur">执行中...</span>
-      </div>
-      <div class="term-out-line term-pending-line">
-        <span class="term-ts">[${esc(ts)}]</span>
-        <span class="term-out-text muted-line">正在等待 ${devs.length} 台终端回执...</span>
-      </div>
-    `;
-    screen.appendChild(entryEl);
+    // Freeze the active inline prompt row into a static committed command row
+    let cmdRow = screen.querySelector(".term-active-row");
+    let cmdLineNo = state.opsLineNo;
+    if (cmdRow) {
+      cmdRow.classList.remove("term-active-row");
+      const tsEl = cmdRow.querySelector(".term-ts");
+      if (tsEl) tsEl.textContent = `[${ts}]`;
+      const cell = cmdRow.querySelector(".term-cell");
+      cell.classList.add("cmd-row");
+      cell.innerHTML = `${promptParts.html}<span class="term-cmd-text">${esc(cmdLine)}</span><span class="term-dur">执行中...</span>`;
+    } else {
+      state.opsLineNo += 1;
+      cmdLineNo = state.opsLineNo;
+      cmdRow = createTermRow(
+        ts,
+        cmdLineNo,
+        `${promptParts.html}<span class="term-cmd-text">${esc(cmdLine)}</span><span class="term-dur">执行中...</span>`
+      );
+      cmdRow.querySelector(".term-cell").classList.add("cmd-row");
+      screen.appendChild(cmdRow);
+    }
+
+    const pendingRow = createTermRow(
+      ts,
+      state.opsLineNo + 1,
+      `<span class="term-out-text muted-line">正在等待 ${devs.length} 台终端回执...</span>`,
+      "term-pending-row"
+    );
+    screen.appendChild(pendingRow);
     screen.scrollTop = screen.scrollHeight;
 
     function appendOutputLines(resTs, rawText, extraClass = "") {
       const lines = String(rawText ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
       for (const line of lines) {
-        const row = document.createElement("div");
-        row.className = "term-out-line";
-        row.innerHTML = `<span class="term-ts">[${esc(resTs)}]</span><span class="term-out-text ${extraClass}">${esc(line)}</span>`;
-        entryEl.appendChild(row);
-        state.opsTranscript.push(`[${resTs}] ${line}`);
+        state.opsLineNo += 1;
+        const row = createTermRow(
+          resTs,
+          state.opsLineNo,
+          `<span class="term-out-text ${extraClass}">${esc(line)}</span>`
+        );
+        screen.appendChild(row);
+        state.opsTranscript.push(`[${resTs}] ${String(state.opsLineNo).padStart(4, " ")} | ${line}`);
       }
     }
 
@@ -1583,13 +1709,12 @@
 
     try {
       const results = await Bridge.execCommandBatch(toDeviceRefs(devs), actualCmd, 12);
-      const fallbackTs = new Date().toTimeString().slice(0, 8);
+      const fallbackTs = nowMsTimestamp();
       const elapsed = Math.round(performance.now() - t0);
-      entryEl.querySelector(".term-dur").textContent = `${elapsed}ms`;
-      const pending = entryEl.querySelector(".term-pending-line");
-      if (pending) pending.remove();
+      cmdRow.querySelector(".term-dur").textContent = `${elapsed}ms`;
+      pendingRow.remove();
 
-      state.opsTranscript.push(`[${ts}] ${promptSnapshot} ${cmdLine}`);
+      state.opsTranscript.push(`[${ts}] ${String(cmdLineNo).padStart(4, " ")} | ${promptParts.plain} ${cmdLine}`);
 
       // If single-device `cd` succeeded, update virtual working directory
       if (isCdOnly && results.length === 1 && results[0].success) {
@@ -1597,7 +1722,6 @@
         const nextDir = lines[lines.length - 1] || "";
         if (nextDir.startsWith("/")) {
           state.opsCwd = nextDir;
-          updateOpsPromptUI();
         }
       }
 
@@ -1606,11 +1730,14 @@
         const devObj = state.devices.get(String(r.id || "").toUpperCase());
         const devLabel = devObj && devObj.name ? `${devObj.name} · ${r.targetIP}` : `${r.id} · ${r.targetIP}`;
         if (results.length > 1 || !r.success) {
-          const hdrEl = document.createElement("div");
-          hdrEl.className = `term-dev-hdr ${r.success ? "" : "fail"}`;
-          hdrEl.innerHTML = `<span class="term-ts">[${esc(resTs)}]</span><span>── [${esc(devLabel)}] ${r.success ? "OK" : "FAIL"} ──</span>`;
-          entryEl.appendChild(hdrEl);
-          state.opsTranscript.push(`[${resTs}] ── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`);
+          state.opsLineNo += 1;
+          const hdrRow = createTermRow(
+            resTs,
+            state.opsLineNo,
+            `<span class="term-dev-text ${r.success ? "" : "fail"}">── [${esc(devLabel)}] ${r.success ? "OK" : "FAIL"} ──</span>`
+          );
+          screen.appendChild(hdrRow);
+          state.opsTranscript.push(`[${resTs}] ${String(state.opsLineNo).padStart(4, " ")} | ── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`);
         }
 
         if (r.error) {
@@ -1623,51 +1750,27 @@
       }
       state.opsTranscript.push("");
     } catch (err) {
-      const errTs = new Date().toTimeString().slice(0, 8);
-      entryEl.querySelector(".term-dur").textContent = "异常";
-      const pending = entryEl.querySelector(".term-pending-line");
-      if (pending) pending.remove();
+      const errTs = nowMsTimestamp();
+      cmdRow.querySelector(".term-dur").textContent = "异常";
+      pendingRow.remove();
       appendOutputLines(errTs, `执行异常: ${err.message}`, "err");
       state.opsTranscript.push("");
     } finally {
       state.opsRunning = false;
       $("btn-run-cmd").disabled = false;
+      const newInline = mountActivePromptRow();
+      updateOpsPromptUI();
       screen.scrollTop = screen.scrollHeight;
-      $("ops-cmdline").focus();
+      if (sourceMode === "bottom") {
+        $("ops-cmdline").focus();
+      } else if (newInline) {
+        newInline.focus();
+      }
     }
   }
 
-  $("btn-run-cmd").addEventListener("click", () => executeTerminalCommand($("ops-cmdline").value));
-  $("ops-cmdline").addEventListener("keydown", (e) => {
-    const hist = state.config?.cmdHistory || [];
-    if (e.key === "Enter") {
-      e.preventDefault();
-      executeTerminalCommand($("ops-cmdline").value);
-    } else if (e.key === "ArrowUp") {
-      if (!hist.length) return;
-      e.preventDefault();
-      if (state.opsHistoryIdx === -1) {
-        state.opsDraftInput = $("ops-cmdline").value;
-        state.opsHistoryIdx = hist.length - 1;
-      } else if (state.opsHistoryIdx > 0) {
-        state.opsHistoryIdx--;
-      }
-      $("ops-cmdline").value = hist[state.opsHistoryIdx] || "";
-    } else if (e.key === "ArrowDown") {
-      if (state.opsHistoryIdx === -1) return;
-      e.preventDefault();
-      if (state.opsHistoryIdx < hist.length - 1) {
-        state.opsHistoryIdx++;
-        $("ops-cmdline").value = hist[state.opsHistoryIdx] || "";
-      } else {
-        state.opsHistoryIdx = -1;
-        $("ops-cmdline").value = state.opsDraftInput || "";
-      }
-    } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
-      e.preventDefault();
-      clearTerminalScreen();
-    }
-  });
+  $("btn-run-cmd").addEventListener("click", () => executeTerminalCommand($("ops-cmdline").value, "bottom"));
+  bindTerminalKeyHandler($("ops-cmdline"), "bottom");
 
   // Right-side Categorized Common Commands & Custom Snippets
   function renderOpsCommandLibrary() {
@@ -1743,7 +1846,7 @@
           });
           if (!ok) return;
         }
-        executeTerminalCommand(btn.dataset.cmd || "");
+        executeTerminalCommand(btn.dataset.cmd || "", "inline");
       });
     });
 

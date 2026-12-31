@@ -610,43 +610,65 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
   flex: 1;
   min-height: 260px;
   overflow-y: auto;
-  padding: 12px 14px;
-  background: #070b14;
+  padding: 6px 0;
+  background: #0b101b;
   color: #e2e8f0;
-  font-size: 12.5px;
-  line-height: 1.58;
+  font-size: 13px;
+  line-height: 1.6;
   cursor: text;
   outline: none;
 }
-.term-banner {
-  color: #64748b;
-  margin-bottom: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed #1e293b;
-  white-space: pre-wrap;
+.term-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 22px;
 }
-.term-banner strong {
-  color: #38bdf8;
+.term-row:hover {
+  background: rgba(148, 163, 184, 0.04);
 }
-.term-entry {
-  margin-bottom: 12px;
+.term-gutter {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 8px;
+  background: rgba(28, 49, 77, 0.34);
+  border-right: 1px solid #1e2d42;
+  color: #6ea8fe;
+  font-size: 12px;
+  flex-shrink: 0;
+  user-select: none;
 }
-.term-cmd-line {
+.term-ts {
+  color: #6ea8fe;
+  letter-spacing: 0.1px;
+}
+.term-lineno {
+  min-width: 26px;
+  text-align: right;
+  color: #5b8ec9;
+}
+.term-cell {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
   display: flex;
   align-items: baseline;
   gap: 8px;
+}
+.term-cell.cmd-row {
   flex-wrap: wrap;
-  margin-bottom: 4px;
 }
-.term-ts {
-  color: #64748b;
-  font-size: 11.5px;
+.term-ps1-rich {
+  white-space: nowrap;
   flex-shrink: 0;
+  font-weight: 500;
 }
-.term-ps1 {
-  color: #34d399;
-  font-weight: 600;
-}
+.ps-user { color: #2ecc71; }
+.ps-at { color: #cbd5e1; }
+.ps-host { color: #4ecdc4; }
+.ps-cwd { color: #4ecdc4; margin-left: 5px; }
+.ps-arrow { color: #f06292; font-weight: 700; }
+
 .term-cmd-text {
   color: #f8fafc;
   font-weight: 500;
@@ -656,29 +678,15 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
   color: #64748b;
   font-size: 11px;
   margin-left: auto;
+  flex-shrink: 0;
 }
-.term-dev-hdr {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+.term-dev-text {
   color: #60a5fa;
-  font-size: 11.5px;
-  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 500;
 }
-.term-dev-hdr.fail {
+.term-dev-text.fail {
   color: #f87171;
-}
-.term-out-body {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: #cbd5e1;
-  font-family: inherit;
-}
-.term-out-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
 }
 .term-out-text {
   white-space: pre-wrap;
@@ -687,45 +695,59 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
   flex: 1;
   min-width: 0;
 }
-.term-out-body.err,
 .term-out-text.err {
   color: #fca5a5;
 }
-.term-out-body.muted-line,
 .term-out-text.muted-line {
   color: #64748b;
   font-style: italic;
+}
+
+.term-active-row .term-cell {
+  align-items: center;
+  gap: 6px;
+}
+.term-inline-input {
+  flex: 1;
+  min-width: 80px;
+  height: 22px !important;
+  line-height: 22px;
+  padding: 0 !important;
+  margin: 0;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #f8fafc !important;
+  caret-color: #e2e8f0;
+  font-size: 13px !important;
+  outline: none !important;
+}
+.term-inline-input::placeholder {
+  color: #3b4b63;
 }
 
 .term-input-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  background: #0b1120;
+  padding: 8px 10px;
+  background: #0d1424;
   border-top: 1px solid #1e293b;
 }
-.term-prompt {
-  color: #34d399;
-  font-weight: 600;
-  font-size: 12.5px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.term-input {
+.term-bottom-input {
   flex: 1;
-  height: 30px !important;
-  border: none !important;
-  background: transparent !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  border: 1px solid #24324a !important;
+  background: #070b14 !important;
   color: #f8fafc !important;
-  padding: 0 4px !important;
   font-size: 12.5px !important;
 }
-.term-input:focus {
-  border: none !important;
-  outline: none;
+.term-bottom-input:focus {
+  border-color: var(--primary) !important;
 }
-.term-input::placeholder {
+.term-bottom-input::placeholder {
   color: #475569;
 }
 
