@@ -22,7 +22,7 @@
         </div>
         <div>
           <div class="brand-title">OpenScanTool</div>
-          <div class="brand-sub" id="app-version">v1.0.0 · 跨网段版</div>
+          <div class="brand-sub" id="app-version">v1.0.1 · 跨网段版</div>
         </div>
       </div>
 
@@ -31,11 +31,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
           <span>设备管理</span>
           <span class="badge" id="nav-device-count">0</span>
-        </button>
-        <button class="nav-item" data-tab="subnets">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          <span>自定义网段</span>
-          <span class="badge" id="nav-subnet-count">0</span>
         </button>
         <button class="nav-item" data-tab="upgrade">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -79,7 +74,7 @@
         </div>
 
         <div class="quick-cidr">
-          <input type="text" id="quick-expr" placeholder="快速跨网段扫描：如 192.168.10.0/24 或 10.0.1.1-50" />
+          <input type="text" id="quick-expr" placeholder="快速跨网段扫描：如 192.168.10.1-192.168.10.254" />
           <button class="btn btn-secondary" id="btn-quick-scan">定向探测</button>
         </div>
       </header>
@@ -99,7 +94,7 @@
       <section class="tab-panel active" id="tab-devices">
         <div class="toolbar">
           <div class="toolbar-left">
-            <input type="search" id="device-search" class="search-input" placeholder="筛选 IP / MAC / 编号 / 类型 / 版本 / 网段标签..." />
+            <input type="search" id="device-search" class="search-input" placeholder="筛选 IP / 网关 / MAC / 编号 / 类型 / 序列号 / 网段标签..." />
             <select id="device-scope-filter" class="select-input">
               <option value="all">全部来源</option>
               <option value="lan">仅局域网</option>
@@ -112,9 +107,13 @@
           </div>
           <div class="toolbar-right">
             <span class="selected-hint" id="selected-count">已选 0 台</span>
-            <button class="btn btn-primary btn-sm" id="btn-open-config" disabled>配置 / 批量配网</button>
+            <button class="btn btn-primary btn-sm" id="btn-open-config" disabled>配置 / 批量配置</button>
             <button class="btn btn-secondary btn-sm" id="btn-goto-upgrade" disabled>固件升级</button>
             <button class="btn btn-secondary btn-sm" id="btn-goto-ops" disabled>远程命令</button>
+            <button class="btn btn-secondary btn-sm" id="btn-open-subnet-modal">
+              自定义网段
+              <span class="badge-inline" id="subnet-count-badge">0</span>
+            </button>
             <button class="btn btn-ghost btn-sm" id="btn-export-csv">导出 CSV</button>
             <button class="btn btn-ghost btn-sm" id="btn-clear-devices">清空</button>
           </div>
@@ -128,11 +127,11 @@
                 <th>编号</th>
                 <th>来源</th>
                 <th>IP 地址</th>
+                <th>网关 / 掩码</th>
+                <th>DHCP服务</th>
                 <th>MAC / ID</th>
                 <th>设备类型</th>
-                <th>固件版本</th>
-                <th>配网</th>
-                <th>网关 / 掩码</th>
+                <th>序列号</th>
                 <th>MQTT 服务器</th>
                 <th>4G / 空间</th>
                 <th class="col-actions">操作</th>
@@ -143,7 +142,7 @@
                 <td colspan="12">
                   <div class="empty-state">
                     <p>尚未发现终端设备</p>
-                    <small>点击顶部“扫描全部”搜索局域网与已配置的跨网段，或在顶部输入框直接输入 CIDR 网段进行跨网段探测</small>
+                    <small>点击顶部“扫描全部”搜索设备，或点击右侧“自定义网段”设置 IP 范围与网卡</small>
                   </div>
                 </td>
               </tr>
@@ -152,41 +151,7 @@
         </div>
       </section>
 
-      <!-- TAB 2: CUSTOM SUBNETS & NICS -->
-      <section class="tab-panel" id="tab-subnets">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>自定义跨网段目标</h3>
-                <p class="muted">支持 CIDR（192.168.10.0/24）、IP 范围（10.0.1.1-254 / 10.0.1.1-10.0.2.50）、单 IP 或逗号组合</p>
-              </div>
-            </div>
-            <div class="form-row-inline">
-              <input type="text" id="subnet-name" placeholder="备注名称（如：2号楼VLAN）" />
-              <input type="text" id="subnet-expr" placeholder="网段表达式，如 192.168.20.0/24" />
-              <input type="number" id="subnet-port" placeholder="9528" value="9528" style="width:92px" title="终端 UDP 端口" />
-              <button class="btn btn-primary" id="btn-add-subnet">添加</button>
-            </div>
-            <div class="validation-hint" id="subnet-validate-hint"></div>
-
-            <div class="subnet-list" id="subnet-list"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>本机活动网卡（多网卡控制）</h3>
-                <p class="muted">不勾选任何网卡时默认使用全部活动 IPv4 网卡发送局域网广播；勾选特定网卡可屏蔽 Docker / 虚拟机虚拟网卡干扰</p>
-              </div>
-              <button class="btn btn-ghost btn-sm" id="btn-refresh-nics">刷新网卡</button>
-            </div>
-            <div class="nic-list" id="nic-list"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: FIRMWARE UPGRADE -->
+      <!-- TAB 2: FIRMWARE UPGRADE -->
       <section class="tab-panel" id="tab-upgrade">
         <div class="grid-2">
           <div class="card">
@@ -304,7 +269,10 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-header">
-              <h3>网络与扫描引擎设置</h3>
+              <div>
+                <h3>网络与扫描引擎设置</h3>
+                <p class="muted mono" id="settings-data-dir">数据持久化目录: —</p>
+              </div>
               <button class="btn btn-primary btn-sm" id="btn-save-settings">保存并生效</button>
             </div>
             <div class="form-grid-2">
@@ -365,6 +333,62 @@
     </main>
   </div>
 
+  <!-- Modal: Custom IP Ranges & NICs (Hikvision-style) -->
+  <div class="modal-backdrop hidden" id="subnet-modal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>自定义网段与网卡</h3>
+          <p class="muted">上方设置跨网段起始—结束 IP 范围，下方选择本机扫描网卡，点击扫描后将返回设备管理</p>
+        </div>
+        <button class="icon-btn" id="btn-close-subnet-modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-section">
+          <div class="section-head">
+            <div>
+              <h4>IP 范围（跨网段目标）</h4>
+              <p class="muted">填写起始 IP 到结束 IP，例如 192.168.10.1 至 192.168.10.254（支持多条范围勾选持久化）</p>
+            </div>
+          </div>
+          <div class="ip-range-row">
+            <div class="ip-range-inputs">
+              <input type="text" id="subnet-start-ip" class="mono" placeholder="起始 IP，如 192.168.10.1" />
+              <span class="ip-range-sep">至</span>
+              <input type="text" id="subnet-end-ip" class="mono" placeholder="结束 IP，如 192.168.10.254" />
+            </div>
+            <input type="text" id="subnet-name" placeholder="备注（可选）" class="subnet-name-input" />
+            <input type="number" id="subnet-port" value="9528" title="终端 UDP 端口" class="subnet-port-input" />
+            <button class="btn btn-secondary" id="btn-add-subnet">添加</button>
+          </div>
+          <div class="validation-hint" id="subnet-validate-hint"></div>
+          <div class="subnet-list modal-list" id="subnet-list"></div>
+        </div>
+
+        <hr class="modal-divider" />
+
+        <div class="modal-section">
+          <div class="section-head">
+            <div>
+              <h4>选择本机网卡</h4>
+              <p class="muted">不勾选默认使用全部活动 IPv4 网卡；勾选特定网卡可屏蔽 Docker / 虚拟机虚拟网卡干扰</p>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btn-refresh-nics">刷新网卡</button>
+          </div>
+          <div class="nic-list modal-list" id="nic-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer modal-footer-split">
+        <span class="muted" id="subnet-modal-summary">已启用 0 个 IP 范围 · 全部活动网卡</span>
+        <div class="btn-group">
+          <button class="btn btn-ghost" id="btn-cancel-subnet-modal">关闭</button>
+          <button class="btn btn-secondary" id="btn-subnet-scan-only">仅扫 IP 范围</button>
+          <button class="btn btn-primary" id="btn-subnet-scan-all">开始扫描</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Device Config / Batch Modify -->
   <div class="modal-backdrop hidden" id="config-modal">
     <div class="modal">
@@ -378,11 +402,11 @@
       <div class="modal-body">
         <div class="form-grid-2">
           <div class="field">
-            <label>配网模式</label>
+            <label>DHCP服务</label>
             <select id="cfg-autoip">
               <option value="">保持原样（不修改）</option>
-              <option value="0">手动静态 IP (static)</option>
-              <option value="1">自动获取 IP (DHCP)</option>
+              <option value="0">禁用（手动静态 IP）</option>
+              <option value="1">启用（自动获取 IP）</option>
             </select>
           </div>
           <div class="field">
@@ -392,7 +416,7 @@
           <div class="field" id="cfg-seq-wrap">
             <label class="checkbox-inline" style="margin-top: 24px">
               <input type="checkbox" id="cfg-seq-ip" checked />
-              <span>批量配网时 IP 逐台递增 (+1)</span>
+              <span>批量配置时 IP 逐台递增 (+1)</span>
             </label>
           </div>
           <div class="field">

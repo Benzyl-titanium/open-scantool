@@ -130,7 +130,7 @@ func DecodePacket(data []byte, sourceIP string) (*Device, *AckMessage, error) {
 		dev.SourceIP = sourceIP
 		dev.TypeLabel = LookupDeviceType(dev.Type).Label
 		dev.LastSeen = now
-		dev.LastSeenText = now.Format("15:04:05")
+		dev.LastSeenText = now.Format("2006-01-02 15:04:05")
 		return &dev, nil, nil
 
 	case "modify", "update", "execCmdLine":

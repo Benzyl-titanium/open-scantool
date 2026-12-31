@@ -305,6 +305,42 @@ func (e *Engine) ClearDevices() {
 	e.mu.Unlock()
 }
 
+// LoadDevices restores previously persisted devices into the engine cache.
+func (e *Engine) LoadDevices(devs []protocol.Device) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, d := range devs {
+		key := strings.ToUpper(strings.TrimSpace(d.ID))
+		if key == "" {
+			key = strings.TrimSpace(d.EffectiveIP())
+		}
+		if key == "" {
+			continue
+		}
+		if d.TypeLabel == "" && d.Type != "" {
+			d.TypeLabel = protocol.LookupDeviceType(d.Type).Label
+		}
+		if d.LastSeenText == "" && !d.LastSeen.IsZero() {
+			d.LastSeenText = d.LastSeen.Format("2006-01-02 15:04:05")
+		}
+		e.devices[key] = d
+	}
+}
+
+// UpdateDevice applies an in-place mutation to a cached device if present and returns the updated copy.
+func (e *Engine) UpdateDevice(id string, fn func(*protocol.Device)) (protocol.Device, bool) {
+	key := strings.ToUpper(strings.TrimSpace(id))
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	dev, ok := e.devices[key]
+	if !ok {
+		return protocol.Device{}, false
+	}
+	fn(&dev)
+	e.devices[key] = dev
+	return dev, true
+}
+
 // Devices returns a deterministic IP-sorted snapshot of discovered devices.
 func (e *Engine) Devices() []protocol.Device {
 	e.mu.RLock()

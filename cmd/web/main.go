@@ -22,7 +22,7 @@ import (
 	"github.com/Benzyl-titanium/open-scantool/internal/service"
 )
 
-var Version = "1.0.0"
+var Version = "1.0.1"
 
 func main() {
 	listenAddr := flag.String("listen", "127.0.0.1:19527", "Web UI HTTP 监听地址")
@@ -128,7 +128,8 @@ func registerAPI(mux *http.ServeMux, svc *service.Service) {
 			"name":       "OpenScanTool",
 			"version":    Version,
 			"mode":       "web",
-			"configPath": svc.GetConfig().FirmwareDir,
+			"configPath": svc.ConfigPath(),
+			"dataDir":    svc.DataDir(),
 			"reboot4g":   protocol.Reboot4GCommand,
 		})
 	})

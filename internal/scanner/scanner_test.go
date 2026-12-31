@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,13 +20,14 @@ import (
 )
 
 // startMockDevice emulates `root/app/update` wire behavior on localhost:devPort -> replies to clientPort or sender port.
-func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *protocol.Device) {
+func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), func() protocol.Device) {
 	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: devPort})
 	if err != nil {
 		t.Fatalf("mock device listen: %v", err)
 	}
 
+	var mu sync.Mutex
 	state := &protocol.Device{
 		ID:                "02:01:AF:7F:C8:31",
 		MAC:               "02:01:AF:7F:C8:31",
@@ -66,6 +68,7 @@ func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *proto
 			cmd, _ := msg["cmd"].(string)
 			switch cmd {
 			case "scan":
+				mu.Lock()
 				reply := map[string]any{
 					"cmd":                 "scan",
 					"id":                  state.ID,
@@ -87,11 +90,15 @@ func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *proto
 					"check_host":          state.CheckHost,
 					"4g_module_info":      state.ModuleInfo4G,
 				}
+				mu.Unlock()
 				b, _ := json.Marshal(reply)
 				_, _ = conn.WriteToUDP(b, &net.UDPAddr{IP: from.IP, Port: clientReplyPort})
 
 			case "modify":
-				if msg["id"] != state.ID {
+				mu.Lock()
+				id := state.ID
+				if msg["id"] != id {
+					mu.Unlock()
 					continue
 				}
 				if v, ok := msg["name"].(string); ok {
@@ -100,29 +107,36 @@ func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *proto
 				if v, ok := msg["ip"].(string); ok {
 					state.IP = v
 				}
+				mu.Unlock()
 				ack, _ := json.Marshal(map[string]string{
 					"cmd":    "modify",
 					"result": "0",
-					"id":     state.ID,
+					"id":     id,
 				})
 				_, _ = conn.WriteToUDP(ack, &net.UDPAddr{IP: from.IP, Port: clientReplyPort})
 
 			case "execCmdLine":
-				if msg["id"] != state.ID {
+				mu.Lock()
+				id := state.ID
+				mu.Unlock()
+				if msg["id"] != id {
 					continue
 				}
 				cmdLine, _ := msg["cmdLine"].(string)
 				ack, _ := json.Marshal(map[string]string{
 					"cmd":     "execCmdLine",
 					"result":  "0",
-					"id":      state.ID,
+					"id":      id,
 					"retInfo": "executed: " + cmdLine,
 				})
 				// Mirror `update` source="J" behavior: reply directly to sender's IP:port
 				_, _ = conn.WriteToUDP(ack, from)
 
 			case "update":
-				if msg["id"] != state.ID {
+				mu.Lock()
+				id := state.ID
+				mu.Unlock()
+				if msg["id"] != id {
 					continue
 				}
 				srvIP, _ := msg["serverIP"].(string)
@@ -143,7 +157,7 @@ func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *proto
 						"cmd":        "update",
 						"result":     "0",
 						"targetFile": targetFile,
-						"id":         state.ID,
+						"id":         id,
 					})
 					_, _ = conn.WriteToUDP(ack1, peer)
 
@@ -159,7 +173,7 @@ func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *proto
 						"cmd":        "update",
 						"result":     "0",
 						"targetFile": masterPkg,
-						"id":         state.ID,
+						"id":         id,
 					})
 					_, _ = conn.WriteToUDP(ack2, peer)
 				}(from)
@@ -167,10 +181,15 @@ func startMockDevice(t *testing.T, devPort, clientReplyPort int) (func(), *proto
 		}
 	}()
 
+	getState := func() protocol.Device {
+		mu.Lock()
+		defer mu.Unlock()
+		return *state
+	}
 	return func() {
 		close(done)
 		_ = conn.Close()
-	}, state
+	}, getState
 }
 
 func TestEndToEndProtocolFlow(t *testing.T) {
@@ -180,7 +199,7 @@ func TestEndToEndProtocolFlow(t *testing.T) {
 		httpPort   = 16900
 	)
 
-	stopMock, mockState := startMockDevice(t, devicePort, clientPort)
+	stopMock, getMockState := startMockDevice(t, devicePort, clientPort)
 	defer stopMock()
 
 	ackCh := make(chan protocol.AckMessage, 8)
@@ -227,8 +246,9 @@ func TestEndToEndProtocolFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("modify failed: %v", err)
 	}
-	if ack.Result != "0" || mockState.Name != newName || mockState.IP != newIP {
-		t.Fatalf("modify mismatch: ack=%+v state=%+v", ack, mockState)
+	curMock := getMockState()
+	if ack.Result != "0" || curMock.Name != newName || curMock.IP != newIP {
+		t.Fatalf("modify mismatch: ack=%+v state=%+v", ack, curMock)
 	}
 
 	// 3. Cross-subnet execCmdLine

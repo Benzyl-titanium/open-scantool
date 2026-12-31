@@ -72,9 +72,6 @@
       renderSelectedChips();
     } else if (tab === "ops") {
       renderSelectedChips();
-    } else if (tab === "subnets") {
-      renderSubnets();
-      renderNICs();
     }
   }
 
@@ -82,11 +79,22 @@
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
+  async function persistConfigPatch(patch) {
+    if (!state.config) return;
+    state.config = { ...state.config, ...patch };
+    try {
+      await Bridge.saveConfig(state.config);
+    } catch {
+      // ignore transient background preference save errors
+    }
+  }
+
   $("btn-theme").addEventListener("click", () => {
     const html = document.documentElement;
     const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
     html.setAttribute("data-theme", next);
     localStorage.setItem("scantool-theme", next);
+    persistConfigPatch({ theme: next });
   });
   const savedTheme = localStorage.getItem("scantool-theme");
   if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
@@ -103,7 +111,7 @@
       if (scope === "lan" && d.discoveryMode !== "lan" && d.discoveryMode !== "multicast") return false;
       if (scope === "subnet" && d.discoveryMode !== "subnet") return false;
       if (!q) return true;
-      const hay = [d.name, d.ip, d.sourceIP, d.id, d.mac, d.type, d.typeLabel, d.version, d.subnetTag, d.mqtt_server_address]
+      const hay = [d.name, d.ip, d.sourceIP, d.gw, d.netMask, d.id, d.mac, d.type, d.typeLabel, d.sn, d.version, d.subnetTag, d.mqtt_server_address]
         .join(" ").toLowerCase();
       return hay.includes(q);
     });
@@ -115,7 +123,7 @@
     if (filtered.length === 0) {
       tbody.innerHTML = `<tr class="empty-row"><td colspan="12"><div class="empty-state">
         <p>${all.length === 0 ? "尚未发现终端设备" : "没有匹配的设备"}</p>
-        <small>${all.length === 0 ? "点击“扫描全部”搜索局域网和跨网段，或在顶部输入框直接输入 CIDR 进行探测" : "请尝试调整筛选关键字"}</small>
+        <small>${all.length === 0 ? "点击顶部“扫描全部”搜索设备，或点击右侧“自定义网段”设置 IP 范围与网卡" : "请尝试调整筛选关键字"}</small>
       </div></td></tr>`;
       updateSelectionUI();
       return;
@@ -131,19 +139,19 @@
         ? `<span class="tag tag-subnet" title="跨网段">${esc(d.subnetTag || "跨网段")}</span>`
         : `<span class="tag tag-lan">${esc(d.subnetTag || "局域网")}</span>`;
       const autoTag = d.autoip === "1"
-        ? `<span class="tag tag-dhcp">DHCP</span>`
-        : `<span class="tag tag-static">静态</span>`;
+        ? `<span class="tag tag-ok">启用</span>`
+        : `<span class="tag tag-static">禁用</span>`;
 
       return `<tr class="${checked ? "selected" : ""}" data-id="${esc(key)}">
         <td class="col-check"><input type="checkbox" class="row-chk" data-id="${esc(key)}" ${checked ? "checked" : ""} /></td>
         <td><strong>${esc(d.name || "—")}</strong></td>
         <td>${modeTag}</td>
         <td class="mono">${esc(effIP)}${ipDiff}</td>
+        <td class="mono" style="font-size:11.5px">${esc(d.gw || "—")}<div class="muted">${esc(d.netMask || "")}</div></td>
+        <td>${autoTag}</td>
         <td class="mono">${esc(d.id)}</td>
         <td>${esc(d.typeLabel || d.type)}</td>
-        <td class="mono">${esc(d.version || "—")}</td>
-        <td>${autoTag}</td>
-        <td class="mono" style="font-size:11.5px">${esc(d.gw || "—")}<div class="muted">${esc(d.netMask || "")}</div></td>
+        <td class="mono">${esc(d.sn || "—")}</td>
         <td class="mono" style="font-size:11.5px">${esc(d.mqtt_server_address || "—")}${d.mqtt_server_port ? ":" + esc(d.mqtt_server_port) : ""}</td>
         <td>${parse4GBadge(d["4g_module_info"])} <span class="muted">${formatKB(d.size)}</span></td>
         <td class="col-actions">
@@ -219,6 +227,9 @@
 
   $("device-search").addEventListener("input", renderDevices);
   $("device-scope-filter").addEventListener("change", renderDevices);
+  $("chk-clear-before").addEventListener("change", (e) => {
+    persistConfigPatch({ clearBeforeScan: e.target.checked });
+  });
 
   $("btn-clear-devices").addEventListener("click", async () => {
     await Bridge.clearDevices();
@@ -264,8 +275,8 @@
   $("btn-scan-subnets").addEventListener("click", () => {
     const enabled = (state.config?.customSubnets || []).filter((s) => s.enabled);
     if (enabled.length === 0) {
-      toast("尚未启用任何自定义网段，已跳转到网段设置页", "info");
-      switchTab("subnets");
+      toast("请先添加或勾选需要扫描的 IP 范围", "info");
+      openSubnetModal();
       return;
     }
     triggerScan("subnets");
@@ -274,7 +285,8 @@
 
   async function runQuickScan() {
     const expr = $("quick-expr").value.trim();
-    if (!expr) return toast("请输入要探测的网段或 IP（如 192.168.10.0/24）", "err");
+    if (!expr) return toast("请输入要探测的 IP 范围（如 192.168.10.1-192.168.10.254）", "err");
+    persistConfigPatch({ lastQuickExpr: expr });
     const clearBefore = $("chk-clear-before").checked;
     if (clearBefore) {
       state.devices.clear();
@@ -290,6 +302,9 @@
   }
   $("btn-quick-scan").addEventListener("click", runQuickScan);
   $("quick-expr").addEventListener("keydown", (e) => { if (e.key === "Enter") runQuickScan(); });
+  $("quick-expr").addEventListener("change", () => {
+    persistConfigPatch({ lastQuickExpr: $("quick-expr").value.trim() });
+  });
 
   function renderProgress(p) {
     const wrap = $("scan-progress-wrap");
@@ -312,29 +327,91 @@
     $("scan-progress-fill").style.width = `${pct.toFixed(1)}%`;
   }
 
-  // --- Custom Subnets & NICs ---
+  // --- Custom IP Ranges & NICs Modal (Hikvision-style) ---
+  function isValidIPv4(ip) {
+    const parts = String(ip || "").trim().split(".");
+    if (parts.length !== 4) return false;
+    return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
+  }
+
+  function buildRangeExpr() {
+    const startIP = $("subnet-start-ip").value.trim();
+    const endIP = $("subnet-end-ip").value.trim();
+    if (!startIP && !endIP) return "";
+    if (!startIP) return endIP;
+    if (!endIP || endIP === startIP) return startIP;
+    return `${startIP}-${endIP}`;
+  }
+
+  function formatRangeLabel(expr) {
+    const s = String(expr || "").trim();
+    if (s.includes("-") && !s.includes(",")) {
+      const [a, b] = s.split("-", 2).map((x) => x.trim());
+      if (isValidIPv4(a) && /^\d{1,3}$/.test(b)) {
+        const octs = a.split(".");
+        return `${a}  —  ${octs[0]}.${octs[1]}.${octs[2]}.${b}`;
+      }
+      return `${a}  —  ${b}`;
+    }
+    return s;
+  }
+
+  function updateSubnetSummary() {
+    const enabledCount = (state.config?.customSubnets || []).filter((s) => s.enabled).length;
+    const nicCount = (state.config?.selectedNICs || []).length;
+    const badge = $("subnet-count-badge");
+    if (badge) badge.textContent = enabledCount;
+    const sum = $("subnet-modal-summary");
+    if (sum) {
+      const nicText = nicCount > 0 ? `已选 ${nicCount} 块网卡` : "全部活动网卡";
+      sum.textContent = `已启用 ${enabledCount} 个 IP 范围 · ${nicText}`;
+    }
+  }
+
+  function openSubnetModal() {
+    renderSubnets();
+    renderNICs();
+    updateSubnetSummary();
+    $("subnet-modal").classList.remove("hidden");
+  }
+
+  function closeSubnetModal() {
+    $("subnet-modal").classList.add("hidden");
+  }
+
+  $("btn-open-subnet-modal").addEventListener("click", openSubnetModal);
+  $("btn-close-subnet-modal").addEventListener("click", closeSubnetModal);
+  $("btn-cancel-subnet-modal").addEventListener("click", closeSubnetModal);
+  $("subnet-modal").addEventListener("click", (e) => {
+    if (e.target === $("subnet-modal")) closeSubnetModal();
+  });
+
   function renderSubnets() {
     const list = state.config?.customSubnets || [];
-    $("nav-subnet-count").textContent = list.filter((s) => s.enabled).length;
+    updateSubnetSummary();
     const box = $("subnet-list");
     if (list.length === 0) {
-      box.innerHTML = `<div class="empty-state"><small>暂无自定义跨网段规则，请在上方添加（如 192.168.10.0/24 或 10.0.5.1-100）</small></div>`;
+      box.innerHTML = `<div class="empty-state" style="padding:18px 12px"><small>暂无保存的 IP 范围，请在上方输入起始 IP 到结束 IP 后点击“添加”</small></div>`;
       return;
     }
-    box.innerHTML = list.map((s, idx) => `
+    box.innerHTML = list.map((s, idx) => {
+      const rangeText = formatRangeLabel(s.expr);
+      const hasRemark = s.name && s.name !== s.expr && s.name !== rangeText;
+      return `
       <div class="list-item">
         <div class="list-item-main">
           <input type="checkbox" class="subnet-toggle" data-idx="${idx}" ${s.enabled ? "checked" : ""} />
           <div>
-            <div class="list-item-title">${esc(s.name || s.expr)}</div>
-            <div class="list-item-sub mono">${esc(s.expr)} · UDP:${s.port || 9528}</div>
+            <div class="list-item-title mono">${esc(rangeText)}</div>
+            <div class="list-item-sub">${hasRemark ? esc(s.name) + " · " : ""}UDP:${s.port || 9528}</div>
           </div>
         </div>
         <div class="btn-group">
-          <button class="btn btn-secondary btn-sm subnet-scan-one" data-idx="${idx}">扫描</button>
+          <button class="btn btn-secondary btn-sm subnet-scan-one" data-idx="${idx}">扫此段</button>
           <button class="btn btn-ghost btn-sm subnet-del" data-idx="${idx}">删除</button>
         </div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
 
     box.querySelectorAll(".subnet-toggle").forEach((chk) => {
       chk.addEventListener("change", async (e) => {
@@ -348,9 +425,16 @@
     box.querySelectorAll(".subnet-scan-one").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const s = state.config.customSubnets[Number(btn.dataset.idx)];
+        closeSubnetModal();
+        switchTab("devices");
+        const clearBefore = $("chk-clear-before").checked;
+        if (clearBefore) {
+          state.devices.clear();
+          state.selectedIds.clear();
+          renderDevices();
+        }
         try {
-          await Bridge.scanCustomExpr(s.expr, s.port || state.config.deviceUDPPort, $("chk-clear-before").checked);
-          switchTab("devices");
+          await Bridge.scanCustomExpr(s.expr, s.port || state.config.deviceUDPPort, clearBefore);
         } catch (err) {
           toast("扫描失败: " + err.message, "err");
         }
@@ -363,35 +447,56 @@
         state.config.customSubnets.splice(i, 1);
         await Bridge.saveConfig(state.config);
         renderSubnets();
-        toast("已删除网段规则", "info");
+        toast("已删除 IP 范围", "info");
       });
     });
   }
 
   let validateTimer = null;
-  $("subnet-expr").addEventListener("input", () => {
+  function scheduleRangeValidation() {
     clearTimeout(validateTimer);
-    const expr = $("subnet-expr").value.trim();
+    const expr = buildRangeExpr();
     const hint = $("subnet-validate-hint");
     if (!expr) { hint.textContent = ""; hint.className = "validation-hint"; return; }
     validateTimer = setTimeout(async () => {
       try {
         const cnt = await Bridge.validateSubnetExpr(expr);
-        hint.textContent = `表达式有效，将探测 ${cnt} 个 IPv4 地址`;
+        hint.textContent = `有效范围，将探测 ${cnt} 个 IPv4 地址`;
         hint.className = "validation-hint ok";
       } catch (err) {
         hint.textContent = err.message;
         hint.className = "validation-hint err";
       }
-    }, 200);
+    }, 180);
+  }
+
+  $("subnet-start-ip").addEventListener("input", scheduleRangeValidation);
+  $("subnet-end-ip").addEventListener("input", scheduleRangeValidation);
+  $("subnet-start-ip").addEventListener("blur", () => {
+    const startIP = $("subnet-start-ip").value.trim();
+    const endInput = $("subnet-end-ip");
+    if (isValidIPv4(startIP) && !endInput.value.trim()) {
+      const octs = startIP.split(".");
+      const last = Number(octs[3]);
+      endInput.value = `${octs[0]}.${octs[1]}.${octs[2]}.${last < 254 ? 254 : last}`;
+      scheduleRangeValidation();
+    }
   });
 
-  $("btn-add-subnet").addEventListener("click", async () => {
-    const expr = $("subnet-expr").value.trim();
-    const name = $("subnet-name").value.trim() || expr;
+  async function addDraftRangeIfPresent(silentIfEmpty = false) {
+    const expr = buildRangeExpr();
+    if (!expr) {
+      if (!silentIfEmpty) toast("请先输入起始 IP 和结束 IP", "err");
+      return false;
+    }
+    const name = $("subnet-name").value.trim() || formatRangeLabel(expr);
     const port = parseInt($("subnet-port").value, 10) || 9528;
-    try {
-      const cnt = await Bridge.validateSubnetExpr(expr);
+    const cnt = await Bridge.validateSubnetExpr(expr);
+    const existing = state.config.customSubnets.find((s) => s.expr === expr && (s.port || 9528) === port);
+    if (existing) {
+      existing.enabled = true;
+      if ($("subnet-name").value.trim()) existing.name = name;
+    } else {
       state.config.customSubnets.push({
         id: "sn_" + Date.now(),
         name,
@@ -399,22 +504,68 @@
         port,
         enabled: true,
       });
-      await Bridge.saveConfig(state.config);
-      $("subnet-name").value = "";
-      $("subnet-expr").value = "";
-      $("subnet-validate-hint").textContent = "";
-      renderSubnets();
-      toast(`已添加网段「${name}」（${cnt} 个 IP）`, "ok");
+    }
+    await Bridge.saveConfig(state.config);
+    $("subnet-start-ip").value = "";
+    $("subnet-end-ip").value = "";
+    $("subnet-name").value = "";
+    $("subnet-validate-hint").textContent = "";
+    renderSubnets();
+    if (!silentIfEmpty) toast(`已添加 IP 范围「${formatRangeLabel(expr)}」（${cnt} 个 IP）`, "ok");
+    return true;
+  }
+
+  $("btn-add-subnet").addEventListener("click", async () => {
+    try {
+      await addDraftRangeIfPresent(false);
     } catch (err) {
       toast(err.message, "err");
     }
+  });
+  ["subnet-start-ip", "subnet-end-ip", "subnet-name"].forEach((id) => {
+    $(id).addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        try {
+          await addDraftRangeIfPresent(false);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      }
+    });
+  });
+
+  $("btn-subnet-scan-all").addEventListener("click", async () => {
+    try {
+      if (buildRangeExpr()) await addDraftRangeIfPresent(true);
+    } catch (err) {
+      return toast(err.message, "err");
+    }
+    closeSubnetModal();
+    switchTab("devices");
+    triggerScan("all");
+  });
+
+  $("btn-subnet-scan-only").addEventListener("click", async () => {
+    try {
+      if (buildRangeExpr()) await addDraftRangeIfPresent(true);
+    } catch (err) {
+      return toast(err.message, "err");
+    }
+    const enabled = (state.config?.customSubnets || []).filter((s) => s.enabled);
+    if (enabled.length === 0) {
+      return toast("请先添加或勾选至少一个 IP 范围", "err");
+    }
+    closeSubnetModal();
+    switchTab("devices");
+    triggerScan("subnets");
   });
 
   function renderNICs() {
     const selected = new Set(state.config?.selectedNICs || []);
     const box = $("nic-list");
     if (!state.interfaces.length) {
-      box.innerHTML = `<div class="empty-state"><small>未检测到活动 IPv4 网卡</small></div>`;
+      box.innerHTML = `<div class="empty-state" style="padding:18px 12px"><small>未检测到活动 IPv4 网卡</small></div>`;
       return;
     }
     box.innerHTML = state.interfaces.map((nic) => `
@@ -423,7 +574,7 @@
           <input type="checkbox" class="nic-chk" data-name="${esc(nic.name)}" ${selected.has(nic.name) ? "checked" : ""} />
           <div>
             <div class="list-item-title">${esc(nic.name)} <span class="mono" style="color:var(--primary)">${esc(nic.ip)}</span></div>
-            <div class="list-item-sub mono">网段: ${esc(nic.cidr)} · 广播: ${esc(nic.broadcast)}</div>
+            <div class="list-item-sub mono">掩码: ${esc(nic.netMask || "")} · 广播: ${esc(nic.broadcast)}</div>
           </div>
         </div>
       </div>`).join("");
@@ -433,6 +584,7 @@
         const chosen = Array.from(box.querySelectorAll(".nic-chk:checked")).map((c) => c.dataset.name);
         state.config.selectedNICs = chosen;
         await Bridge.saveConfig(state.config);
+        updateSubnetSummary();
         toast(chosen.length ? `已限定 ${chosen.length} 块局域网网卡` : "已恢复为全部活动网卡", "info");
       });
     });
@@ -454,7 +606,7 @@
       : `MAC/ID: ${devs[0].id} · 当前通信 IP: ${devs[0].sourceIP || devs[0].ip}`;
 
     $("cfg-seq-wrap").classList.toggle("hidden", !isBatch);
-    $("cfg-ip-label").textContent = isBatch ? "起始 IP 地址（静态配网）" : "设备 IP 地址";
+    $("cfg-ip-label").textContent = isBatch ? "起始 IP 地址（静态 IP）" : "设备 IP 地址";
     $("cfg-name-label").textContent = isBatch ? "设备编号前缀（留空不改）" : "设备编号 / 名称 (name)";
     $("cfg-results").classList.add("hidden");
     $("cfg-results").innerHTML = "";
@@ -589,7 +741,7 @@
       ["配置 IP", d.ip],
       ["子网掩码", d.netMask],
       ["默认网关", d.gw],
-      ["配网模式", d.autoip === "1" ? "自动 DHCP" : "静态 IP"],
+      ["DHCP服务", d.autoip === "1" ? "启用" : "禁用"],
       ["发现来源", `${d.discoveryMode} (${d.subnetTag || ""})`],
       ["剩余存储空间", formatKB(d.size)],
       ["序列号 (SN)", d.sn],
@@ -723,10 +875,14 @@
     const ip = await Bridge.detectServerIP(target);
     if (ip) {
       $("upgrade-server-ip").value = ip;
+      persistConfigPatch({ lastUpgradeServerIP: ip });
       toast("自动探测到本机出口 IP: " + ip, "ok");
     } else {
       toast("无法自动探测本机 IP，请手动填写", "err");
     }
+  });
+  $("upgrade-server-ip").addEventListener("change", () => {
+    persistConfigPatch({ lastUpgradeServerIP: $("upgrade-server-ip").value.trim() });
   });
 
   $("btn-start-upgrade").addEventListener("click", async () => {
@@ -734,12 +890,14 @@
     if (!devs.length) return toast("请先在“设备管理”中勾选需要升级的设备", "err");
     const pkg = $("upgrade-pkg-select").value;
     if (!pkg) return toast("请先导入并选择一个固件包 (*.tar.bz2)", "err");
+    const srvIP = $("upgrade-server-ip").value.trim();
+    if (srvIP) persistConfigPatch({ lastUpgradeServerIP: srvIP });
     try {
       const tasks = await Bridge.startUpgrade({
         devices: toDeviceRefs(devs),
         scriptFile: $("upgrade-script-select").value || "comUpgrade",
         masterPackage: pkg,
-        serverIP: $("upgrade-server-ip").value.trim(),
+        serverIP: srvIP,
         useBroadcastAck: $("chk-upgrade-bcast-ack").checked,
       });
       for (const t of tasks) state.upgradeTasks.set(t.deviceID.toUpperCase(), t);
@@ -781,8 +939,13 @@
   document.querySelectorAll("[data-cmd]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const v = btn.dataset.cmd;
-      $("ops-cmdline").value = v === "reboot4g" ? (state.appInfo.reboot4g || "") : v;
+      const cmd = v === "reboot4g" ? (state.appInfo.reboot4g || "") : v;
+      $("ops-cmdline").value = cmd;
+      persistConfigPatch({ lastOpsCmd: cmd });
     });
+  });
+  $("ops-cmdline").addEventListener("change", () => {
+    persistConfigPatch({ lastOpsCmd: $("ops-cmdline").value.trim() });
   });
 
   $("btn-run-cmd").addEventListener("click", async () => {
@@ -790,6 +953,7 @@
     if (!devs.length) return toast("请先在“设备管理”中勾选目标设备", "err");
     const cmdLine = $("ops-cmdline").value.trim();
     if (!cmdLine) return toast("请输入要执行的命令", "err");
+    persistConfigPatch({ lastOpsCmd: cmdLine });
 
     const outEl = $("ops-output");
     outEl.textContent = `>>> 正在向 ${devs.length} 台设备发送命令:\n$ ${cmdLine}\n\n等待终端返回...`;
@@ -882,7 +1046,18 @@
       for (const t of tasks || []) state.upgradeTasks.set(t.deviceID.toUpperCase(), t);
       state.logs = logs || [];
 
-      $("app-version").textContent = `v${info.version || "1.0.0"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
+      $("app-version").textContent = `v${info.version || "1.0.1"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
+      if (info.dataDir) {
+        $("settings-data-dir").textContent = `数据持久化目录: ${info.dataDir}（自动保存配置、设备列表、升级记录与日志）`;
+      }
+      if (cfg && (cfg.theme === "dark" || cfg.theme === "light")) {
+        document.documentElement.setAttribute("data-theme", cfg.theme);
+        localStorage.setItem("scantool-theme", cfg.theme);
+      }
+      $("chk-clear-before").checked = !!(cfg && cfg.clearBeforeScan);
+      $("quick-expr").value = (cfg && cfg.lastQuickExpr) || "";
+      $("upgrade-server-ip").value = (cfg && (cfg.lastUpgradeServerIP || cfg.overrideServerIP)) || "";
+      $("ops-cmdline").value = (cfg && cfg.lastOpsCmd) || "";
       if (!Bridge.isDesktop) {
         $("btn-pick-fw-dir").classList.add("hidden");
       }
@@ -917,6 +1092,133 @@
       toast("初始化失败: " + err.message, "err");
     }
   }
+
+  // --- Theme-safe custom dropdown enhancer for all <select> elements ---
+  // Fixes GTK3/WebKitGTK native popup drawing a white background behind light text in dark mode.
+  const openSelectMenus = new Set();
+
+  function closeAllSelectMenus(exceptMenu = null) {
+    for (const entry of openSelectMenus) {
+      if (entry.menu === exceptMenu) continue;
+      entry.menu.classList.add("hidden");
+      entry.trigger.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  document.addEventListener("mousedown", (e) => {
+    for (const entry of openSelectMenus) {
+      if (entry.wrap.contains(e.target) || entry.menu.contains(e.target)) return;
+    }
+    closeAllSelectMenus();
+  });
+  window.addEventListener("resize", () => closeAllSelectMenus());
+  document.addEventListener("scroll", (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains("cselect-menu")) return;
+    closeAllSelectMenus();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllSelectMenus();
+  });
+
+  function enhanceSelect(selectEl) {
+    if (!selectEl || selectEl.dataset.enhanced === "1") return;
+    selectEl.dataset.enhanced = "1";
+
+    const wrap = document.createElement("div");
+    wrap.className = "cselect";
+    selectEl.parentNode.insertBefore(wrap, selectEl);
+    wrap.appendChild(selectEl);
+    selectEl.classList.add("cselect-native");
+    selectEl.tabIndex = -1;
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "cselect-trigger";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.innerHTML = `<span class="cselect-label"></span><svg class="cselect-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+    wrap.appendChild(trigger);
+
+    const menu = document.createElement("div");
+    menu.className = "cselect-menu hidden";
+    menu.setAttribute("role", "listbox");
+    document.body.appendChild(menu);
+
+    const entry = { wrap, trigger, menu, selectEl };
+    openSelectMenus.add(entry);
+
+    const labelEl = trigger.querySelector(".cselect-label");
+    const nativeValDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+
+    function sync() {
+      const opts = Array.from(selectEl.options);
+      const curVal = nativeValDesc.get.call(selectEl);
+      const activeOpt = opts.find((o) => o.value === curVal) || opts[0];
+      labelEl.textContent = activeOpt ? activeOpt.textContent : "";
+
+      menu.innerHTML = "";
+      for (const opt of opts) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "cselect-option" + (opt.value === curVal ? " selected" : "");
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", opt.value === curVal ? "true" : "false");
+        item.disabled = opt.disabled;
+        item.textContent = opt.textContent;
+        item.addEventListener("click", () => {
+          nativeValDesc.set.call(selectEl, opt.value);
+          sync();
+          closeAllSelectMenus();
+          selectEl.dispatchEvent(new Event("input", { bubbles: true }));
+          selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        menu.appendChild(item);
+      }
+    }
+
+    function positionMenu() {
+      const rect = trigger.getBoundingClientRect();
+      menu.style.minWidth = `${Math.max(rect.width, 140)}px`;
+      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 140) - 8))}px`;
+      menu.classList.remove("hidden");
+      const mh = menu.offsetHeight || 160;
+      const spaceBelow = window.innerHeight - rect.bottom - 8;
+      if (spaceBelow < mh && rect.top > mh + 8) {
+        menu.style.top = `${Math.max(8, rect.top - mh - 4)}px`;
+      } else {
+        menu.style.top = `${rect.bottom + 4}px`;
+      }
+    }
+
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = menu.classList.contains("hidden");
+      closeAllSelectMenus();
+      if (willOpen) {
+        sync();
+        positionMenu();
+        trigger.setAttribute("aria-expanded", "true");
+      }
+    });
+
+    Object.defineProperty(selectEl, "value", {
+      configurable: true,
+      get() {
+        return nativeValDesc.get.call(selectEl);
+      },
+      set(v) {
+        nativeValDesc.set.call(selectEl, v);
+        sync();
+      },
+    });
+
+    const mo = new MutationObserver(sync);
+    mo.observe(selectEl, { childList: true, subtree: true, attributes: true });
+    selectEl.addEventListener("change", sync);
+    sync();
+  }
+
+  document.querySelectorAll("select").forEach(enhanceSelect);
 
   init();
 })();

@@ -49,7 +49,8 @@ func (a *App) GetAppInfo() map[string]any {
 		"name":       "OpenScanTool",
 		"version":    Version,
 		"mode":       "desktop",
-		"configPath": a.svc.GetConfig().FirmwareDir,
+		"configPath": a.svc.ConfigPath(),
+		"dataDir":    a.svc.DataDir(),
 		"reboot4g":   protocol.Reboot4GCommand,
 	}
 }

@@ -13,7 +13,7 @@
   "info": {
     "companyName": "OpenScanTool",
     "productName": "OpenScanTool",
-    "productVersion": "1.0.0",
+    "productVersion": "1.0.1",
     "copyright": "MIT License",
     "comments": "Cross-platform network broadcast terminal scanner, configurator, and local HTTP upgrader"
   }

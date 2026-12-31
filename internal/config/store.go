@@ -10,7 +10,7 @@ import (
 	"github.com/Benzyl-titanium/open-scantool/internal/subnet"
 )
 
-// AppConfig stores persisted user settings (custom subnets, ports, scan behavior, upgrade folder).
+// AppConfig stores persisted user settings (custom subnets, ports, scan behavior, upgrade folder, UI state).
 type AppConfig struct {
 	ClientUDPPort            int             `json:"clientUDPPort"`
 	DeviceUDPPort            int             `json:"deviceUDPPort"`
@@ -25,6 +25,11 @@ type AppConfig struct {
 	FirmwareDir              string          `json:"firmwareDir"`
 	OverrideServerIP         string          `json:"overrideServerIP"`
 	AutoRewriteScriptPort    bool            `json:"autoRewriteScriptPort"`
+	Theme                    string          `json:"theme"`
+	ClearBeforeScan          bool            `json:"clearBeforeScan"`
+	LastQuickExpr            string          `json:"lastQuickExpr"`
+	LastUpgradeServerIP      string          `json:"lastUpgradeServerIP"`
+	LastOpsCmd               string          `json:"lastOpsCmd"`
 }
 
 // DefaultConfig returns sensible defaults ready for both LAN and cross-subnet workflows.
@@ -43,6 +48,11 @@ func DefaultConfig() AppConfig {
 		FirmwareDir:              detectDefaultFirmwareDir(),
 		OverrideServerIP:         "",
 		AutoRewriteScriptPort:    true,
+		Theme:                    "dark",
+		ClearBeforeScan:          false,
+		LastQuickExpr:            "",
+		LastUpgradeServerIP:      "",
+		LastOpsCmd:               "",
 	}
 }
 
@@ -106,6 +116,69 @@ func (s *Store) Path() string {
 	return s.path
 }
 
+func (s *Store) Dir() string {
+	return filepath.Dir(s.path)
+}
+
+// EnsureSaved writes the current config to disk if the config file does not exist yet.
+func (s *Store) EnsureSaved() error {
+	if _, err := os.Stat(s.path); err == nil {
+		return nil
+	}
+	return s.Save(s.Get())
+}
+
+// WriteJSONAtomic marshals v as indented JSON and atomically replaces path via temp file + rename.
+func WriteJSONAtomic(path string, v any) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmpFile, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// ReadJSON reads and unmarshals a JSON file into dst.
+func ReadJSON(path string, dst any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, dst)
+}
+
 func (s *Store) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -136,14 +209,7 @@ func (s *Store) Save(cfg AppConfig) error {
 	defer s.mu.Unlock()
 	s.normalize(&cfg)
 	s.cfg = cfg
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(s.path, data, 0o644)
+	return WriteJSONAtomic(s.path, cfg)
 }
 
 func (s *Store) normalize(cfg *AppConfig) {
@@ -176,5 +242,8 @@ func (s *Store) normalize(cfg *AppConfig) {
 	}
 	if cfg.CustomSubnets == nil {
 		cfg.CustomSubnets = []subnet.Target{}
+	}
+	if cfg.Theme != "light" && cfg.Theme != "dark" {
+		cfg.Theme = "dark"
 	}
 }

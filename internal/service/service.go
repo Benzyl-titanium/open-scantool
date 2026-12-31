@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,16 @@ type Service struct {
 	logs     []LogEntry
 	upgrades map[string]*UpgradeTaskState // keyed by uppercase DeviceID
 
+	devicesPath  string
+	upgradesPath string
+	logsPath     string
+
+	persistMu     sync.Mutex
+	persistTimer  *time.Timer
+	dirtyDevices  bool
+	dirtyUpgrades bool
+	dirtyLogs     bool
+
 	subMu       sync.RWMutex
 	subscribers map[int]func(Event)
 	nextSubID   int
@@ -118,16 +129,21 @@ type Service struct {
 func New(configPath string) *Service {
 	store := config.NewStore(configPath)
 	cfg := store.Get()
+	dataDir := store.Dir()
 
 	svc := &Service{
-		store:       store,
-		logs:        make([]LogEntry, 0, 256),
-		upgrades:    make(map[string]*UpgradeTaskState),
-		subscribers: make(map[int]func(Event)),
+		store:        store,
+		logs:         make([]LogEntry, 0, 256),
+		upgrades:     make(map[string]*UpgradeTaskState),
+		devicesPath:  filepath.Join(dataDir, "devices.json"),
+		upgradesPath: filepath.Join(dataDir, "upgrade_tasks.json"),
+		logsPath:     filepath.Join(dataDir, "logs.json"),
+		subscribers:  make(map[int]func(Event)),
 	}
 
 	svc.engine = scanner.NewEngine(cfg.ClientUDPPort, cfg.DeviceUDPPort, scanner.Callbacks{
 		OnDevice: func(dev protocol.Device) {
+			svc.schedulePersist(true, false, false)
 			svc.emit(Event{Type: "device", Data: dev})
 		},
 		OnAck: func(ack protocol.AckMessage) {
@@ -135,6 +151,9 @@ func New(configPath string) *Service {
 			svc.emit(Event{Type: "ack", Data: ack})
 		},
 		OnProgress: func(p scanner.ScanProgress) {
+			if !p.Running && p.Phase == "done" {
+				svc.persistDevicesNow()
+			}
 			svc.emit(Event{Type: "progress", Data: p})
 		},
 		OnLog: svc.appendLog,
@@ -148,11 +167,118 @@ func New(configPath string) *Service {
 		svc.appendLog,
 	)
 
+	svc.loadPersistedState()
 	return svc
+}
+
+func (s *Service) loadPersistedState() {
+	var devs []protocol.Device
+	if err := config.ReadJSON(s.devicesPath, &devs); err == nil && len(devs) > 0 {
+		s.engine.LoadDevices(devs)
+	}
+
+	var tasks []UpgradeTaskState
+	if err := config.ReadJSON(s.upgradesPath, &tasks); err == nil && len(tasks) > 0 {
+		s.mu.Lock()
+		for _, t := range tasks {
+			key := strings.ToUpper(strings.TrimSpace(t.DeviceID))
+			if key == "" {
+				continue
+			}
+			cp := t
+			s.upgrades[key] = &cp
+		}
+		s.mu.Unlock()
+	}
+
+	var logs []LogEntry
+	if err := config.ReadJSON(s.logsPath, &logs); err == nil && len(logs) > 0 {
+		if len(logs) > 500 {
+			logs = logs[len(logs)-500:]
+		}
+		s.mu.Lock()
+		s.logs = append(s.logs[:0], logs...)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) schedulePersist(devices, upgrades, logs bool) {
+	s.persistMu.Lock()
+	if devices {
+		s.dirtyDevices = true
+	}
+	if upgrades {
+		s.dirtyUpgrades = true
+	}
+	if logs {
+		s.dirtyLogs = true
+	}
+	if s.persistTimer == nil {
+		s.persistTimer = time.AfterFunc(350*time.Millisecond, s.FlushPersistedState)
+	}
+	s.persistMu.Unlock()
+}
+
+// FlushPersistedState synchronously writes all pending dirty state files to disk.
+func (s *Service) FlushPersistedState() {
+	s.persistMu.Lock()
+	if s.persistTimer != nil {
+		s.persistTimer.Stop()
+		s.persistTimer = nil
+	}
+	saveDevs := s.dirtyDevices
+	saveUpgrades := s.dirtyUpgrades
+	saveLogs := s.dirtyLogs
+	s.dirtyDevices = false
+	s.dirtyUpgrades = false
+	s.dirtyLogs = false
+	s.persistMu.Unlock()
+
+	if saveDevs {
+		_ = config.WriteJSONAtomic(s.devicesPath, s.Devices())
+	}
+	if saveUpgrades {
+		_ = config.WriteJSONAtomic(s.upgradesPath, s.GetUpgradeTasks())
+	}
+	if saveLogs {
+		_ = config.WriteJSONAtomic(s.logsPath, s.Logs())
+	}
+}
+
+func (s *Service) persistDevicesNow() {
+	s.persistMu.Lock()
+	s.dirtyDevices = false
+	s.persistMu.Unlock()
+	_ = config.WriteJSONAtomic(s.devicesPath, s.Devices())
+}
+
+func (s *Service) persistUpgradesNow() {
+	s.persistMu.Lock()
+	s.dirtyUpgrades = false
+	s.persistMu.Unlock()
+	_ = config.WriteJSONAtomic(s.upgradesPath, s.GetUpgradeTasks())
+}
+
+func (s *Service) persistLogsNow() {
+	s.persistMu.Lock()
+	s.dirtyLogs = false
+	s.persistMu.Unlock()
+	_ = config.WriteJSONAtomic(s.logsPath, s.Logs())
+}
+
+// ConfigPath returns the path to the persisted config.json file.
+func (s *Service) ConfigPath() string {
+	return s.store.Path()
+}
+
+// DataDir returns the directory storing config.json, devices.json, upgrade_tasks.json, and logs.json.
+func (s *Service) DataDir() string {
+	return s.store.Dir()
 }
 
 // Start initializes the UDP listener (HTTP server starts on demand or eagerly if possible).
 func (s *Service) Start() error {
+	_ = s.store.EnsureSaved()
 	cfg := s.store.Get()
 	if err := s.engine.Start(cfg.EnableMulticast); err != nil {
 		s.appendLog("error", err.Error())
@@ -161,13 +287,17 @@ func (s *Service) Start() error {
 	if err := s.httpSvr.Start(); err != nil {
 		s.appendLogf("warn", "启动 HTTP 固件服务失败（可在设置中更改端口）: %v", err)
 	}
+	if cached := len(s.Devices()); cached > 0 {
+		s.appendLogf("info", "已从本地缓存恢复 %d 台历史设备（目录: %s）", cached, s.DataDir())
+	}
 	return nil
 }
 
-// Shutdown cleanly stops UDP sockets and the HTTP upgrade server.
+// Shutdown cleanly stops UDP sockets, flushes persisted state, and stops the HTTP upgrade server.
 func (s *Service) Shutdown() {
 	s.engine.Stop()
 	s.httpSvr.Stop()
+	s.FlushPersistedState()
 }
 
 // Subscribe registers a listener for real-time events and returns an unsubscribe function.
@@ -202,7 +332,7 @@ func (s *Service) appendLogf(level, format string, args ...any) {
 
 func (s *Service) appendLog(level, msg string) {
 	entry := LogEntry{
-		Time:    time.Now().Format("15:04:05"),
+		Time:    time.Now().Format("2006-01-02 15:04:05"),
 		Level:   level,
 		Message: msg,
 	}
@@ -212,6 +342,7 @@ func (s *Service) appendLog(level, msg string) {
 		s.logs = s.logs[len(s.logs)-500:]
 	}
 	s.mu.Unlock()
+	s.schedulePersist(false, false, true)
 	s.emit(Event{Type: "log", Data: entry})
 }
 
@@ -225,6 +356,7 @@ func (s *Service) ClearLogs() {
 	s.mu.Lock()
 	s.logs = s.logs[:0]
 	s.mu.Unlock()
+	s.persistLogsNow()
 }
 
 // GetConfig returns the current persisted configuration.
@@ -279,9 +411,10 @@ func (s *Service) Devices() []protocol.Device {
 	return s.engine.Devices()
 }
 
-// ClearDevices clears discovered devices.
+// ClearDevices clears discovered devices and persists the empty list.
 func (s *Service) ClearDevices() {
 	s.engine.ClearDevices()
+	s.persistDevicesNow()
 }
 
 // ScanProgress returns current scan progress.
@@ -411,6 +544,63 @@ func (s *Service) BatchModify(ctx context.Context, req BatchModifyRequest) ([]Mo
 		msg := "配置成功，设备正在重启（约需 30 秒）"
 		if !ok {
 			msg = fmt.Sprintf("设备返回异常状态: %s", ack.Result)
+		} else {
+			if updated, found := s.engine.UpdateDevice(d.ID, func(dev *protocol.Device) {
+				if cfg.AutoIP != nil {
+					dev.AutoIP = *cfg.AutoIP
+				}
+				if cfg.IP != nil {
+					dev.IP = *cfg.IP
+					dev.SourceIP = *cfg.IP
+				}
+				if cfg.Gateway != nil {
+					dev.Gateway = *cfg.Gateway
+				}
+				if cfg.NetMask != nil {
+					dev.NetMask = *cfg.NetMask
+				}
+				if cfg.Name != nil {
+					dev.Name = *cfg.Name
+				}
+				if cfg.UpgradeSvrPort != nil {
+					dev.UpgradeSvrPort = *cfg.UpgradeSvrPort
+				}
+				if cfg.MQTTServerAddress != nil {
+					dev.MQTTServerAddress = *cfg.MQTTServerAddress
+				}
+				if cfg.MQTTServerPort != nil {
+					dev.MQTTServerPort = *cfg.MQTTServerPort
+				}
+				if cfg.SN != nil {
+					dev.SN = *cfg.SN
+				}
+				if cfg.Vendor != nil {
+					dev.Vendor = *cfg.Vendor
+				}
+				if cfg.SIPAccount != nil {
+					dev.SIPAccount = *cfg.SIPAccount
+				}
+				if cfg.SIPPassword != nil {
+					dev.SIPPassword = *cfg.SIPPassword
+				}
+				if cfg.SIPServerAddress != nil {
+					dev.SIPServerAddress = *cfg.SIPServerAddress
+				}
+				if cfg.SIPServerPort != nil {
+					dev.SIPServerPort = *cfg.SIPServerPort
+				}
+				if cfg.SIPDomain != nil {
+					dev.SIPDomain = *cfg.SIPDomain
+				}
+				if cfg.CheckHost != nil {
+					dev.CheckHost = *cfg.CheckHost
+				}
+				now := time.Now()
+				dev.LastSeen = now
+				dev.LastSeenText = now.Format("2006-01-02 15:04:05")
+			}); found {
+				s.emit(Event{Type: "device", Data: updated})
+			}
 		}
 		results = append(results, ModifyResult{
 			ID:         d.ID,
@@ -420,6 +610,7 @@ func (s *Service) BatchModify(ctx context.Context, req BatchModifyRequest) ([]Mo
 			Message:    msg,
 		})
 	}
+	s.persistDevicesNow()
 	return results, nil
 }
 
@@ -516,6 +707,7 @@ func (s *Service) StartUpgrade(req UpgradeStartRequest) ([]UpgradeTaskState, err
 		s.emit(Event{Type: "upgradeStatus", Data: *state})
 		tasks = append(tasks, *state)
 	}
+	s.persistUpgradesNow()
 	return tasks, nil
 }
 
@@ -534,6 +726,7 @@ func (s *Service) ClearUpgradeTasks() {
 	s.mu.Lock()
 	s.upgrades = make(map[string]*UpgradeTaskState)
 	s.mu.Unlock()
+	s.persistUpgradesNow()
 }
 
 func (s *Service) handleDownloadEvent(ev upgrader.DownloadEvent) {
@@ -568,6 +761,7 @@ func (s *Service) handleDownloadEvent(ev upgrader.DownloadEvent) {
 	s.mu.Unlock()
 
 	if updated != nil {
+		s.schedulePersist(false, true, false)
 		s.emit(Event{Type: "upgradeStatus", Data: *updated})
 	}
 }
@@ -595,6 +789,7 @@ func (s *Service) handleAck(ack protocol.AckMessage) {
 		}
 		cp := *task
 		s.mu.Unlock()
+		s.schedulePersist(false, true, false)
 		s.emit(Event{Type: "upgradeStatus", Data: cp})
 		return
 	}
