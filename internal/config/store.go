@@ -10,6 +10,13 @@ import (
 	"github.com/Benzyl-titanium/open-scantool/internal/subnet"
 )
 
+// SavedCommand represents a user-defined reusable remote shell snippet.
+type SavedCommand struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Cmd  string `json:"cmd"`
+}
+
 // AppConfig stores persisted user settings (custom subnets, ports, scan behavior, upgrade folder, UI state).
 type AppConfig struct {
 	ClientUDPPort            int             `json:"clientUDPPort"`
@@ -30,6 +37,8 @@ type AppConfig struct {
 	LastQuickExpr            string          `json:"lastQuickExpr"`
 	LastUpgradeServerIP      string          `json:"lastUpgradeServerIP"`
 	LastOpsCmd               string          `json:"lastOpsCmd"`
+	CustomCommands           []SavedCommand  `json:"customCommands"`
+	CmdHistory               []string        `json:"cmdHistory"`
 }
 
 // DefaultConfig returns sensible defaults ready for both LAN and cross-subnet workflows.
@@ -53,6 +62,8 @@ func DefaultConfig() AppConfig {
 		LastQuickExpr:            "",
 		LastUpgradeServerIP:      "",
 		LastOpsCmd:               "",
+		CustomCommands:           []SavedCommand{},
+		CmdHistory:               []string{},
 	}
 }
 
@@ -201,6 +212,8 @@ func (s *Store) Get() AppConfig {
 	cp := s.cfg
 	cp.SelectedNICs = append([]string{}, s.cfg.SelectedNICs...)
 	cp.CustomSubnets = append([]subnet.Target{}, s.cfg.CustomSubnets...)
+	cp.CustomCommands = append([]SavedCommand{}, s.cfg.CustomCommands...)
+	cp.CmdHistory = append([]string{}, s.cfg.CmdHistory...)
 	return cp
 }
 
@@ -242,6 +255,15 @@ func (s *Store) normalize(cfg *AppConfig) {
 	}
 	if cfg.CustomSubnets == nil {
 		cfg.CustomSubnets = []subnet.Target{}
+	}
+	if cfg.CustomCommands == nil {
+		cfg.CustomCommands = []SavedCommand{}
+	}
+	if cfg.CmdHistory == nil {
+		cfg.CmdHistory = []string{}
+	}
+	if len(cfg.CmdHistory) > 100 {
+		cfg.CmdHistory = cfg.CmdHistory[len(cfg.CmdHistory)-100:]
 	}
 	if cfg.Theme != "light" && cfg.Theme != "dark" {
 		cfg.Theme = "dark"

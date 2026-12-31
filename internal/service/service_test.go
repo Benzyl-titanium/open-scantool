@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Benzyl-titanium/open-scantool/internal/config"
 	"github.com/Benzyl-titanium/open-scantool/internal/service"
 	"github.com/Benzyl-titanium/open-scantool/internal/subnet"
 )
@@ -100,6 +101,8 @@ func TestPersistenceAcrossRestarts(t *testing.T) {
 	cfg.LastQuickExpr = "127.0.0.1"
 	cfg.LastUpgradeServerIP = "127.0.0.1"
 	cfg.LastOpsCmd = "uptime"
+	cfg.CustomCommands = []config.SavedCommand{{ID: "c1", Name: "查看时间", Cmd: "date"}}
+	cfg.CmdHistory = []string{"ifconfig", "uptime"}
 	cfg.CustomSubnets = []subnet.Target{
 		{ID: "s1", Name: "TestLoopback", Expr: "127.0.0.1", Port: devicePort, Enabled: true},
 	}
@@ -153,7 +156,8 @@ func TestPersistenceAcrossRestarts(t *testing.T) {
 
 	cfg2 := svc2.GetConfig()
 	if cfg2.Theme != "light" || !cfg2.ClearBeforeScan || cfg2.LastQuickExpr != "127.0.0.1" ||
-		cfg2.LastUpgradeServerIP != "127.0.0.1" || cfg2.LastOpsCmd != "uptime" || len(cfg2.CustomSubnets) != 1 {
+		cfg2.LastUpgradeServerIP != "127.0.0.1" || cfg2.LastOpsCmd != "uptime" || len(cfg2.CustomSubnets) != 1 ||
+		len(cfg2.CustomCommands) != 1 || cfg2.CustomCommands[0].Cmd != "date" || len(cfg2.CmdHistory) != 2 {
 		t.Fatalf("restored config mismatch: %+v", cfg2)
 	}
 

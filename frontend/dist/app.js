@@ -11,6 +11,11 @@
     upgradeTasks: new Map(),
     logs: [],
     configTargets: [],
+    opsCwd: "",
+    opsRunning: false,
+    opsHistoryIdx: -1,
+    opsDraftInput: "",
+    opsTranscript: [], // plain text lines for copy/export
   };
 
   function toast(msg, kind = "info") {
@@ -72,6 +77,9 @@
       renderSelectedChips();
     } else if (tab === "ops") {
       renderSelectedChips();
+      renderOpsQuickDeviceSelect();
+      renderOpsCommandLibrary();
+      setTimeout(() => $("ops-cmdline").focus(), 40);
     }
   }
 
@@ -207,11 +215,28 @@
 
   function renderSelectedChips() {
     const devs = getSelectedDevices();
-    const html = devs.length === 0
+    const upgradeHtml = devs.length === 0
       ? "未选择设备（请先在“设备管理”勾选目标终端）"
       : devs.map((d) => `<span class="chip mono">${esc(d.name || d.id)} (${esc(d.sourceIP || d.ip)})</span>`).join("");
-    $("upgrade-target-chips").innerHTML = html;
-    $("ops-target-chips").innerHTML = html;
+    $("upgrade-target-chips").innerHTML = upgradeHtml;
+
+    const opsBox = $("ops-target-chips");
+    if (devs.length === 0) {
+      opsBox.innerHTML = `<span>未选择设备（可在右上角下拉切换，或在“设备管理”勾选多台）</span>`;
+    } else {
+      opsBox.innerHTML = devs.map((d) => {
+        const key = d.id.toUpperCase();
+        return `<span class="term-chip mono">${esc(d.name || d.id)} (${esc(d.sourceIP || d.ip)})<button type="button" class="term-chip-x" data-id="${esc(key)}" title="移除">&times;</button></span>`;
+      }).join("");
+      opsBox.querySelectorAll(".term-chip-x").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.selectedIds.delete(btn.dataset.id);
+          renderDevices();
+        });
+      });
+    }
+    updateOpsPromptUI();
+    renderOpsQuickDeviceSelect();
   }
 
   $("chk-select-all").addEventListener("change", (e) => {
@@ -935,40 +960,430 @@
     }).join("");
   }
 
-  // --- Remote Ops / 4G ---
-  document.querySelectorAll("[data-cmd]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const v = btn.dataset.cmd;
-      const cmd = v === "reboot4g" ? (state.appInfo.reboot4g || "") : v;
-      $("ops-cmdline").value = cmd;
-      persistConfigPatch({ lastOpsCmd: cmd });
-    });
-  });
-  $("ops-cmdline").addEventListener("change", () => {
-    persistConfigPatch({ lastOpsCmd: $("ops-cmdline").value.trim() });
-  });
+  // --- Remote Ops / SSH-style Terminal Workbench ---
+  function getBuiltinCommandGroups() {
+    const reboot4g = state.appInfo.reboot4g || "echo 0 >/sys/bus/platform/devices/leds/leds/PB3/brightness; sleep 3; echo 1 >/sys/bus/platform/devices/leds/leds/PB3/brightness;";
+    return [
+      {
+        title: "设备与系统",
+        items: [
+          { name: "系统负载与内存", cmd: "uname -a; uptime; free" },
+          { name: "磁盘空间占用", cmd: "df -h" },
+          { name: "查看运行进程", cmd: "ps" },
+          { name: "版本与设备配置", cmd: "cat /root/app/version; echo '---'; cat /root/app/DeviceConfig.ini" },
+          { name: "查看 /root/app 目录", cmd: "ls -lh /root/app" },
+          { name: "查看系统时间", cmd: "date" },
+        ],
+      },
+      {
+        title: "网络诊断",
+        items: [
+          { name: "查看网卡与 IP", cmd: "ifconfig" },
+          { name: "查看路由表", cmd: "route -n" },
+          { name: "查看监听端口", cmd: "netstat -tulnp 2>/dev/null || ss -tulnp" },
+          { name: "查看 DNS 配置", cmd: "cat /etc/resolv.conf" },
+          { name: "Ping 测试 (114)", cmd: "ping -c 3 114.114.114.114" },
+          { name: "查看 ARP 邻居表", cmd: "arp -n" },
+        ],
+      },
+      {
+        title: "4G 模块运维",
+        items: [
+          { name: "查看 4G 串口设备", cmd: "ls -l /dev/ttyUSB* 2>/dev/null || echo '未检出 ttyUSB'" },
+          { name: "查看 4G 网卡 (usb0)", cmd: "ifconfig usb0 2>/dev/null || echo '未检出 usb0'" },
+          { name: "查看 PB3 电源状态", cmd: "cat /sys/bus/platform/devices/leds/leds/PB3/brightness 2>/dev/null || echo '无 PB3 节点'" },
+          { name: "重启 4G 模块 (PB3)", cmd: reboot4g, risk: "warn", confirm: "确认重启所选终端的 4G 模块（PB3 断电 3 秒后上电）？" },
+        ],
+      },
+      {
+        title: "维护与控制",
+        items: [
+          { name: "内核日志 (近 30 行)", cmd: "dmesg | tail -n 30" },
+          { name: "同步磁盘缓存", cmd: "sync && echo 'sync OK'" },
+          { name: "重启终端设备", cmd: "/sbin/reboot", risk: "danger", confirm: "确认立即重启所选终端设备（重启约需 30 秒）？" },
+        ],
+      },
+    ];
+  }
 
-  $("btn-run-cmd").addEventListener("click", async () => {
+  function updateOpsPromptUI() {
     const devs = getSelectedDevices();
-    if (!devs.length) return toast("请先在“设备管理”中勾选目标设备", "err");
-    const cmdLine = $("ops-cmdline").value.trim();
-    if (!cmdLine) return toast("请输入要执行的命令", "err");
-    persistConfigPatch({ lastOpsCmd: cmdLine });
+    const cwdDisplay = state.opsCwd || "~";
+    let hostLabel = "device";
+    let titleText = "root@未选择设备 — UDP:9528 免密终端";
+    if (devs.length === 1) {
+      const d = devs[0];
+      const ip = d.sourceIP && d.sourceIP !== "0.0.0.0" ? d.sourceIP : d.ip;
+      hostLabel = d.name || ip || d.id;
+      titleText = `root@${hostLabel} (${ip}) : ${cwdDisplay} — UDP:9528 免密终端`;
+    } else if (devs.length > 1) {
+      hostLabel = `batch:${devs.length}台`;
+      titleText = `root@批量会话 (${devs.length} 台设备) : ${cwdDisplay} — UDP:9528 免密终端`;
+    }
+    $("ops-prompt").textContent = `root@${hostLabel}:${cwdDisplay}#`;
+    $("ops-term-title").textContent = titleText;
+  }
 
-    const outEl = $("ops-output");
-    outEl.textContent = `>>> 正在向 ${devs.length} 台设备发送命令:\n$ ${cmdLine}\n\n等待终端返回...`;
-    $("btn-run-cmd").disabled = true;
+  function renderOpsQuickDeviceSelect() {
+    const sel = $("ops-quick-device");
+    if (!sel) return;
+    const all = Array.from(state.devices.values()).sort((a, b) => ipNum(a.sourceIP || a.ip) - ipNum(b.sourceIP || b.ip));
+    const selected = getSelectedDevices();
+    const opts = [];
+    if (selected.length > 1) {
+      opts.push(`<option value="__batch__">批量模式：已选 ${selected.length} 台</option>`);
+    } else {
+      opts.push(`<option value="">${all.length ? "快速切换目标设备..." : "暂无设备（先扫描）"}</option>`);
+    }
+    for (const d of all) {
+      const key = d.id.toUpperCase();
+      const ip = d.sourceIP && d.sourceIP !== "0.0.0.0" ? d.sourceIP : d.ip;
+      const label = `${d.name || d.id} (${ip})`;
+      const isSel = selected.length === 1 && selected[0].id.toUpperCase() === key;
+      opts.push(`<option value="${esc(key)}" ${isSel ? "selected" : ""}>${esc(label)}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    if (selected.length === 1) {
+      sel.value = selected[0].id.toUpperCase();
+    } else if (selected.length > 1) {
+      sel.value = "__batch__";
+    } else {
+      sel.value = "";
+    }
+  }
+
+  $("ops-quick-device").addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (!val || val === "__batch__") return;
+    state.selectedIds.clear();
+    state.selectedIds.add(val);
+    state.opsCwd = "";
+    renderDevices();
+    $("ops-cmdline").focus();
+  });
+
+  function renderTerminalBanner() {
+    const screen = $("ops-output");
+    screen.innerHTML = `<div class="term-banner"><strong>OpenScanTool Remote Shell</strong> — UDP:9528 免密 root 终端（支持跨网段单播回执）\n提示: Enter 执行 · ↑/↓ 翻阅命令历史 · Ctrl+L 或输入 clear 清屏 · 支持 cd 切换工作目录 · 右侧可一键执行常用命令</div>`;
+    state.opsTranscript = [];
+  }
+
+  function clearTerminalScreen() {
+    renderTerminalBanner();
+    $("ops-cmdline").focus();
+  }
+
+  $("btn-term-clear").addEventListener("click", clearTerminalScreen);
+  $("btn-term-copy").addEventListener("click", async () => {
+    const text = state.opsTranscript.join("\n").trim();
+    if (!text) return toast("当前终端没有可复制的输出", "info");
     try {
-      const results = await Bridge.execCommandBatch(toDeviceRefs(devs), cmdLine, 12);
-      outEl.textContent = results.map((r) => {
-        const hdr = `=== [${r.id}] (${r.targetIP}) — ${r.success ? "OK" : "FAIL"} ===`;
-        const body = r.error ? `错误: ${r.error}` : (r.output || "(无输出)");
-        return `${hdr}\n${body}\n`;
-      }).join("\n");
+      await navigator.clipboard.writeText(text);
+      toast("已复制终端输出到剪贴板", "ok");
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      toast("已复制终端输出到剪贴板", "ok");
+    }
+  });
+  $("btn-term-export").addEventListener("click", () => {
+    const text = state.opsTranscript.join("\n").trim();
+    if (!text) return toast("当前终端没有可导出的会话日志", "info");
+    const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `scantool-terminal-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.log`;
+    a.click();
+    toast("已导出终端会话日志", "ok");
+  });
+
+  // Click empty area of terminal screen focuses command input (without interrupting text selection)
+  $("ops-output").addEventListener("click", () => {
+    const sel = window.getSelection();
+    if (sel && sel.toString().length > 0) return;
+    $("ops-cmdline").focus();
+  });
+
+  function pushCommandHistory(cmd) {
+    if (!state.config) return;
+    const hist = Array.isArray(state.config.cmdHistory) ? [...state.config.cmdHistory] : [];
+    if (hist[hist.length - 1] !== cmd) {
+      hist.push(cmd);
+      if (hist.length > 100) hist.splice(0, hist.length - 100);
+    }
+    state.opsHistoryIdx = -1;
+    state.opsDraftInput = "";
+    persistConfigPatch({ cmdHistory: hist, lastOpsCmd: cmd });
+  }
+
+  function shellSingleQuote(str) {
+    return `'${String(str).replace(/'/g, "'\\''")}'`;
+  }
+
+  async function executeTerminalCommand(rawCmd) {
+    const cmdLine = String(rawCmd || "").trim();
+    if (!cmdLine) return;
+
+    if (cmdLine === "clear" || cmdLine === "cls") {
+      $("ops-cmdline").value = "";
+      clearTerminalScreen();
+      return;
+    }
+
+    const devs = getSelectedDevices();
+    if (!devs.length) {
+      toast("请先在右上角选择设备，或在“设备管理”中勾选目标设备", "err");
+      return;
+    }
+    if (state.opsRunning) {
+      toast("上一条命令正在执行，请稍候...", "info");
+      return;
+    }
+
+    pushCommandHistory(cmdLine);
+    $("ops-cmdline").value = "";
+
+    const ts = new Date().toTimeString().slice(0, 8);
+    const promptSnapshot = $("ops-prompt").textContent;
+    const screen = $("ops-output");
+
+    // Detect `cd <dir>` to provide persistent working-directory feel across UDP calls
+    const isCdOnly = /^cd(\s+[^;&|<>]+)?$/.test(cmdLine);
+    let actualCmd = cmdLine;
+    if (isCdOnly) {
+      const arg = cmdLine.slice(2).trim();
+      if (!arg || arg === "~") {
+        actualCmd = "cd /root 2>/dev/null || cd /; pwd";
+      } else if (state.opsCwd && !arg.startsWith("/")) {
+        actualCmd = `cd ${shellSingleQuote(state.opsCwd)} && cd ${arg} && pwd`;
+      } else {
+        actualCmd = `cd ${arg} && pwd`;
+      }
+    } else if (state.opsCwd) {
+      actualCmd = `cd ${shellSingleQuote(state.opsCwd)} && ${cmdLine}`;
+    }
+
+    const entryEl = document.createElement("div");
+    entryEl.className = "term-entry";
+    entryEl.innerHTML = `
+      <div class="term-cmd-line">
+        <span class="term-ts">[${esc(ts)}]</span>
+        <span class="term-ps1">${esc(promptSnapshot)}</span>
+        <span class="term-cmd-text">${esc(cmdLine)}</span>
+        <span class="term-dur">执行中...</span>
+      </div>
+      <pre class="term-out-body muted-line">正在等待 ${devs.length} 台终端回执...</pre>
+    `;
+    screen.appendChild(entryEl);
+    screen.scrollTop = screen.scrollHeight;
+
+    state.opsRunning = true;
+    $("btn-run-cmd").disabled = true;
+    const t0 = performance.now();
+
+    try {
+      const results = await Bridge.execCommandBatch(toDeviceRefs(devs), actualCmd, 12);
+      const elapsed = Math.round(performance.now() - t0);
+      entryEl.querySelector(".term-dur").textContent = `${elapsed}ms`;
+      entryEl.querySelector(".term-out-body").remove();
+
+      state.opsTranscript.push(`[${ts}] ${promptSnapshot} ${cmdLine}`);
+
+      // If single-device `cd` succeeded, update virtual working directory
+      if (isCdOnly && results.length === 1 && results[0].success) {
+        const lines = String(results[0].output || "").trim().split(/\r?\n/).filter(Boolean);
+        const nextDir = lines[lines.length - 1] || "";
+        if (nextDir.startsWith("/")) {
+          state.opsCwd = nextDir;
+          updateOpsPromptUI();
+        }
+      }
+
+      for (const r of results) {
+        const devObj = state.devices.get(String(r.id || "").toUpperCase());
+        const devLabel = devObj && devObj.name ? `${devObj.name} · ${r.targetIP}` : `${r.id} · ${r.targetIP}`;
+        if (results.length > 1 || !r.success) {
+          const hdrEl = document.createElement("div");
+          hdrEl.className = `term-dev-hdr ${r.success ? "" : "fail"}`;
+          hdrEl.textContent = `── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`;
+          entryEl.appendChild(hdrEl);
+          state.opsTranscript.push(`── [${devLabel}] ${r.success ? "OK" : "FAIL"} ──`);
+        }
+
+        const outEl = document.createElement("pre");
+        if (r.error) {
+          outEl.className = "term-out-body err";
+          outEl.textContent = `错误: ${r.error}`;
+          state.opsTranscript.push(`错误: ${r.error}`);
+        } else if (r.output && r.output.trim() !== "") {
+          outEl.className = "term-out-body";
+          outEl.textContent = r.output.replace(/\n$/, "");
+          state.opsTranscript.push(r.output.replace(/\n$/, ""));
+        } else {
+          outEl.className = "term-out-body muted-line";
+          outEl.textContent = "(命令执行成功，无输出)";
+          state.opsTranscript.push("(命令执行成功，无输出)");
+        }
+        entryEl.appendChild(outEl);
+      }
+      state.opsTranscript.push("");
     } catch (err) {
-      outEl.textContent = "执行异常: " + err.message;
+      entryEl.querySelector(".term-dur").textContent = "异常";
+      const body = entryEl.querySelector(".term-out-body");
+      body.className = "term-out-body err";
+      body.textContent = "执行异常: " + err.message;
+      state.opsTranscript.push(`执行异常: ${err.message}`, "");
     } finally {
+      state.opsRunning = false;
       $("btn-run-cmd").disabled = false;
+      screen.scrollTop = screen.scrollHeight;
+      $("ops-cmdline").focus();
+    }
+  }
+
+  $("btn-run-cmd").addEventListener("click", () => executeTerminalCommand($("ops-cmdline").value));
+  $("ops-cmdline").addEventListener("keydown", (e) => {
+    const hist = state.config?.cmdHistory || [];
+    if (e.key === "Enter") {
+      e.preventDefault();
+      executeTerminalCommand($("ops-cmdline").value);
+    } else if (e.key === "ArrowUp") {
+      if (!hist.length) return;
+      e.preventDefault();
+      if (state.opsHistoryIdx === -1) {
+        state.opsDraftInput = $("ops-cmdline").value;
+        state.opsHistoryIdx = hist.length - 1;
+      } else if (state.opsHistoryIdx > 0) {
+        state.opsHistoryIdx--;
+      }
+      $("ops-cmdline").value = hist[state.opsHistoryIdx] || "";
+    } else if (e.key === "ArrowDown") {
+      if (state.opsHistoryIdx === -1) return;
+      e.preventDefault();
+      if (state.opsHistoryIdx < hist.length - 1) {
+        state.opsHistoryIdx++;
+        $("ops-cmdline").value = hist[state.opsHistoryIdx] || "";
+      } else {
+        state.opsHistoryIdx = -1;
+        $("ops-cmdline").value = state.opsDraftInput || "";
+      }
+    } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      clearTerminalScreen();
+    }
+  });
+
+  // Right-side Categorized Common Commands & Custom Snippets
+  function renderOpsCommandLibrary() {
+    const q = ($("ops-cmd-search").value || "").trim().toLowerCase();
+    const box = $("ops-cmd-library");
+    const customList = state.config?.customCommands || [];
+    const groups = [];
+
+    if (customList.length > 0) {
+      groups.push({
+        title: "自定义常用命令",
+        custom: true,
+        items: customList.map((c, idx) => ({ ...c, idx })),
+      });
+    }
+    groups.push(...getBuiltinCommandGroups());
+
+    const htmlParts = [];
+    for (const g of groups) {
+      const matched = g.items.filter((it) => {
+        if (!q) return true;
+        return (it.name + " " + it.cmd).toLowerCase().includes(q);
+      });
+      if (!matched.length) continue;
+
+      const itemsHtml = matched.map((it) => {
+        const riskBadge = it.risk === "danger"
+          ? `<span class="tag tag-err">高危</span>`
+          : it.risk === "warn"
+            ? `<span class="tag tag-warn">注意</span>`
+            : "";
+        const delBtn = g.custom
+          ? `<button type="button" class="cmd-mini-btn danger btn-cmd-del" data-idx="${it.idx}" title="删除">删</button>`
+          : "";
+        return `
+          <div class="cmd-item">
+            <div class="cmd-item-top">
+              <span class="cmd-item-name">${esc(it.name)} ${riskBadge}</span>
+              <span class="cmd-item-actions">
+                <button type="button" class="cmd-mini-btn btn-cmd-fill" data-cmd="${esc(it.cmd)}" title="填入命令行编辑">填入</button>
+                <button type="button" class="cmd-mini-btn run btn-cmd-exec" data-cmd="${esc(it.cmd)}" data-confirm="${esc(it.confirm || "")}" title="立即执行">执行</button>
+                ${delBtn}
+              </span>
+            </div>
+            <div class="cmd-item-code mono" data-cmd="${esc(it.cmd)}" title="${esc(it.cmd)}">${esc(it.cmd)}</div>
+          </div>`;
+      }).join("");
+
+      htmlParts.push(`<div><div class="cmd-group-title">${esc(g.title)}</div><div class="cmd-group-list">${itemsHtml}</div></div>`);
+    }
+
+    box.innerHTML = htmlParts.length
+      ? htmlParts.join("")
+      : `<div class="empty-state" style="padding:20px 8px"><small>没有匹配的常用命令</small></div>`;
+
+    box.querySelectorAll(".btn-cmd-fill, .cmd-item-code").forEach((el) => {
+      el.addEventListener("click", () => {
+        $("ops-cmdline").value = el.dataset.cmd || "";
+        $("ops-cmdline").focus();
+      });
+    });
+
+    box.querySelectorAll(".btn-cmd-exec").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const confirmMsg = btn.dataset.confirm;
+        if (confirmMsg && !window.confirm(confirmMsg)) return;
+        executeTerminalCommand(btn.dataset.cmd || "");
+      });
+    });
+
+    box.querySelectorAll(".btn-cmd-del").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const idx = Number(btn.dataset.idx);
+        state.config.customCommands.splice(idx, 1);
+        await Bridge.saveConfig(state.config);
+        renderOpsCommandLibrary();
+        toast("已删除自定义命令", "info");
+      });
+    });
+  }
+
+  $("ops-cmd-search").addEventListener("input", renderOpsCommandLibrary);
+  $("btn-toggle-add-cmd").addEventListener("click", () => {
+    const box = $("ops-add-cmd-box");
+    box.classList.toggle("hidden");
+    if (!box.classList.contains("hidden")) $("ops-custom-name").focus();
+  });
+  $("btn-cancel-custom-cmd").addEventListener("click", () => {
+    $("ops-add-cmd-box").classList.add("hidden");
+  });
+  $("btn-save-custom-cmd").addEventListener("click", async () => {
+    const name = $("ops-custom-name").value.trim();
+    const cmd = $("ops-custom-cmd").value.trim();
+    if (!name || !cmd) return toast("请填写命令名称和命令内容", "err");
+    if (!Array.isArray(state.config.customCommands)) state.config.customCommands = [];
+    state.config.customCommands.push({ id: "cmd_" + Date.now(), name, cmd });
+    await Bridge.saveConfig(state.config);
+    $("ops-custom-name").value = "";
+    $("ops-custom-cmd").value = "";
+    $("ops-add-cmd-box").classList.add("hidden");
+    renderOpsCommandLibrary();
+    toast(`已保存常用命令「${name}」`, "ok");
+  });
+
+  $("ops-custom-cmd").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      $("btn-save-custom-cmd").click();
     }
   });
 
@@ -1046,7 +1461,7 @@
       for (const t of tasks || []) state.upgradeTasks.set(t.deviceID.toUpperCase(), t);
       state.logs = logs || [];
 
-      $("app-version").textContent = `v${info.version || "1.0.1"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
+      $("app-version").textContent = `v${info.version || "1.0.2"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
       if (info.dataDir) {
         $("settings-data-dir").textContent = `数据持久化目录: ${info.dataDir}（自动保存配置、设备列表、升级记录与日志）`;
       }
@@ -1057,7 +1472,6 @@
       $("chk-clear-before").checked = !!(cfg && cfg.clearBeforeScan);
       $("quick-expr").value = (cfg && cfg.lastQuickExpr) || "";
       $("upgrade-server-ip").value = (cfg && (cfg.lastUpgradeServerIP || cfg.overrideServerIP)) || "";
-      $("ops-cmdline").value = (cfg && cfg.lastOpsCmd) || "";
       if (!Bridge.isDesktop) {
         $("btn-pick-fw-dir").classList.add("hidden");
       }
@@ -1068,6 +1482,8 @@
       renderDevices();
       renderUpgradeTasks();
       renderLogs();
+      renderTerminalBanner();
+      renderOpsCommandLibrary();
       await refreshFirmware();
 
       Bridge.subscribe({

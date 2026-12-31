@@ -22,7 +22,7 @@
         </div>
         <div>
           <div class="brand-title">OpenScanTool</div>
-          <div class="brand-sub" id="app-version">v1.0.1 · 跨网段版</div>
+          <div class="brand-sub" id="app-version">v1.0.2 · 跨网段版</div>
         </div>
       </div>
 
@@ -235,32 +235,64 @@
         </div>
       </section>
 
-      <!-- TAB 4: REMOTE OPS & 4G -->
+      <!-- TAB 3: REMOTE OPS & 4G (SSH-style Terminal Workbench) -->
       <section class="tab-panel" id="tab-ops">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h3>远程命令执行与 4G 模块运维</h3>
-              <p class="muted">通过 UDP 单播直连终端执行 Shell 指令（支持跨网段返回 stdout/stderr）</p>
+        <div class="ops-workbench">
+          <!-- Left: SSH-style Terminal Emulator -->
+          <div class="term-shell">
+            <div class="term-header">
+              <div class="term-title-group">
+                <span class="term-title mono" id="ops-term-title">root@未选择设备 — UDP:9528 免密终端</span>
+              </div>
+              <div class="term-actions">
+                <select id="ops-quick-device" title="快速切换单个目标设备"></select>
+                <button class="btn btn-ghost btn-sm" id="btn-term-copy" title="复制终端全部输出">复制</button>
+                <button class="btn btn-ghost btn-sm" id="btn-term-export" title="导出终端会话日志">导出</button>
+                <button class="btn btn-ghost btn-sm" id="btn-term-clear" title="清空终端屏幕 (Ctrl+L)">清屏</button>
+              </div>
+            </div>
+
+            <div class="term-target-bar">
+              <span class="muted" style="flex-shrink:0">目标终端：</span>
+              <div class="term-target-chips" id="ops-target-chips">未选择设备（可在右上角下拉切换或在“设备管理”勾选多台）</div>
+            </div>
+
+            <div class="term-screen mono" id="ops-output" tabindex="0"></div>
+
+            <div class="term-input-bar">
+              <span class="term-prompt mono" id="ops-prompt">root@device:~#</span>
+              <input
+                type="text"
+                id="ops-cmdline"
+                class="term-input mono"
+                placeholder="输入 Shell 命令按 Enter 执行（↑/↓ 翻历史 · Ctrl+L 清屏 · 支持 cd 切目录）"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button class="btn btn-primary btn-sm" id="btn-run-cmd">执行 ↵</button>
             </div>
           </div>
-          <div class="field">
-            <label>已选目标设备</label>
-            <div class="selected-chips" id="ops-target-chips">未选择设备（请先在“设备管理”中勾选）</div>
-          </div>
-          <div class="quick-cmds">
-            <span class="muted">快捷命令：</span>
-            <button class="btn btn-secondary btn-sm" data-cmd="reboot4g">重启 4G 模块 (PB3)</button>
-            <button class="btn btn-secondary btn-sm" data-cmd="/sbin/reboot">重启终端</button>
-            <button class="btn btn-secondary btn-sm" data-cmd="ifconfig; route -n">查看网络/路由</button>
-            <button class="btn btn-secondary btn-sm" data-cmd="uptime; free; df -h /">系统负载与磁盘</button>
-            <button class="btn btn-secondary btn-sm" data-cmd="cat /root/app/version; echo ''; cat /root/app/DeviceConfig.ini">查看配置与版本</button>
-          </div>
-          <div class="form-row-inline mt-12">
-            <input type="text" id="ops-cmdline" class="mono" placeholder="输入要在所选终端执行的 Linux Shell 命令..." />
-            <button class="btn btn-primary" id="btn-run-cmd">执行命令</button>
-          </div>
-          <pre class="terminal-output" id="ops-output">等待执行命令...</pre>
+
+          <!-- Right: Categorized Common Commands & Custom Snippets -->
+          <aside class="ops-snippets">
+            <div class="ops-snippets-head">
+              <h3>常用命令</h3>
+              <button class="btn btn-secondary btn-sm" id="btn-toggle-add-cmd">+ 自定义</button>
+            </div>
+
+            <div class="ops-add-cmd hidden" id="ops-add-cmd-box">
+              <input type="text" id="ops-custom-name" placeholder="命令名称（如：查看播放日志）" />
+              <input type="text" id="ops-custom-cmd" class="mono" placeholder="Shell 命令（如：tail -n 30 /tmp/app.log）" />
+              <div class="btn-group" style="justify-content:flex-end">
+                <button class="btn btn-ghost btn-sm" id="btn-cancel-custom-cmd">取消</button>
+                <button class="btn btn-primary btn-sm" id="btn-save-custom-cmd">保存</button>
+              </div>
+            </div>
+
+            <input type="search" id="ops-cmd-search" class="ops-cmd-search" placeholder="筛选常用命令..." />
+
+            <div class="ops-cmd-library" id="ops-cmd-library"></div>
+          </aside>
         </div>
       </section>
 
