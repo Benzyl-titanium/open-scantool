@@ -116,7 +116,7 @@
     $("nav-device-count").textContent = all.length;
 
     const filtered = all.filter((d) => {
-      if (scope === "lan" && d.discoveryMode !== "lan" && d.discoveryMode !== "multicast") return false;
+      if (scope === "lan" && d.discoveryMode !== "lan" && d.discoveryMode !== "multicast" && d.discoveryMode !== "l2cross") return false;
       if (scope === "subnet" && d.discoveryMode !== "subnet") return false;
       if (!q) return true;
       const hay = [d.name, d.ip, d.sourceIP, d.gw, d.netMask, d.id, d.mac, d.type, d.typeLabel, d.sn, d.version, d.subnetTag, d.mqtt_server_address]
@@ -144,8 +144,10 @@
       const ipDiff = d.sourceIP && d.ip && d.sourceIP !== d.ip
         ? `<div class="muted mono" style="font-size:11px">配置IP: ${esc(d.ip)}</div>` : "";
       const modeTag = d.discoveryMode === "subnet"
-        ? `<span class="tag tag-subnet" title="跨网段">${esc(d.subnetTag || "跨网段")}</span>`
-        : `<span class="tag tag-lan">${esc(d.subnetTag || "局域网")}</span>`;
+        ? `<span class="tag tag-subnet" title="三层跨网段扫描">${esc(d.subnetTag || "跨网段")}</span>`
+        : d.discoveryMode === "l2cross"
+          ? `<span class="tag tag-warn" title="同二层局域网（与本机不同网段），无需改本机 IP 可直接点“配置”修改设备网段">${esc(d.subnetTag || "二层异网段")}</span>`
+          : `<span class="tag tag-lan">${esc(d.subnetTag || "局域网")}</span>`;
       const autoTag = d.autoip === "1"
         ? `<span class="tag tag-ok">启用</span>`
         : `<span class="tag tag-static">禁用</span>`;
@@ -1461,9 +1463,10 @@
       for (const t of tasks || []) state.upgradeTasks.set(t.deviceID.toUpperCase(), t);
       state.logs = logs || [];
 
-      $("app-version").textContent = `v${info.version || "1.0.2"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
+      $("app-version").textContent = `v${info.version || "1.1.0"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
       if (info.dataDir) {
-        $("settings-data-dir").textContent = `数据持久化目录: ${info.dataDir}（自动保存配置、设备列表、升级记录与日志）`;
+        const l2Info = info.l2Mode ? ` · 二层发现: ${info.l2Mode}` : "";
+        $("settings-data-dir").textContent = `数据目录: ${info.dataDir}${l2Info}`;
       }
       if (cfg && (cfg.theme === "dark" || cfg.theme === "light")) {
         document.documentElement.setAttribute("data-theme", cfg.theme);

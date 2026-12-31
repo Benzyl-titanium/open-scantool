@@ -179,7 +179,9 @@ func IncrementIP(baseIP string, offset int) (string, error) {
 
 // LocalInterface describes an active IPv4 network interface on the host machine.
 type LocalInterface struct {
+	Index     int    `json:"index"`
 	Name      string `json:"name"`
+	MAC       string `json:"mac"`
 	IP        string `json:"ip"`
 	NetMask   string `json:"netMask"`
 	CIDR      string `json:"cidr"`
@@ -225,7 +227,9 @@ func ListLocalInterfaces() ([]LocalInterface, error) {
 			ones, _ := ipNet.Mask.Size()
 			netIP := ip4.Mask(ipNet.Mask)
 			out = append(out, LocalInterface{
+				Index:     iface.Index,
 				Name:      iface.Name,
+				MAC:       iface.HardwareAddr.String(),
 				IP:        ip4.String(),
 				NetMask:   mask.String(),
 				CIDR:      fmt.Sprintf("%s/%d", netIP.String(), ones),

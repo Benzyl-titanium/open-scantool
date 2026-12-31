@@ -1,4 +1,4 @@
-VERSION ?= 1.0.2
+VERSION ?= 1.1.0
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 LINUX_TAGS ?= webkit2_41
 

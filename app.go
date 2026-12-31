@@ -51,6 +51,7 @@ func (a *App) GetAppInfo() map[string]any {
 		"mode":       "desktop",
 		"configPath": a.svc.ConfigPath(),
 		"dataDir":    a.svc.DataDir(),
+		"l2Mode":     a.svc.L2DiscoveryMode(),
 		"reboot4g":   protocol.Reboot4GCommand,
 	}
 }

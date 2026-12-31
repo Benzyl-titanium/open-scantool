@@ -14,7 +14,7 @@ import (
 )
 
 // Version is injected at build time via -ldflags "-X main.Version=..."
-var Version = "1.0.2"
+var Version = "1.1.0"
 
 func main() {
 	app := NewApp()

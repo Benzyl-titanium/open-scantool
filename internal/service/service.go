@@ -167,6 +167,7 @@ func New(configPath string) *Service {
 		svc.appendLog,
 	)
 
+	svc.engine.SetSelectedNICs(cfg.SelectedNICs)
 	svc.loadPersistedState()
 	return svc
 }
@@ -276,6 +277,14 @@ func (s *Service) DataDir() string {
 	return s.store.Dir()
 }
 
+// L2DiscoveryMode describes the active Layer-2 cross-subnet discovery backend.
+func (s *Service) L2DiscoveryMode() string {
+	if s.engine.L2RawActive() {
+		return "多网卡广播 + 组播 230.1.1.x + L2 原始帧 (AF_PACKET)"
+	}
+	return "多网卡广播 + 组播 230.1.1.x（免 root 二层异网段发现）"
+}
+
 // Start initializes the UDP listener (HTTP server starts on demand or eagerly if possible).
 func (s *Service) Start() error {
 	_ = s.store.EnsureSaved()
@@ -371,6 +380,7 @@ func (s *Service) SaveConfig(cfg config.AppConfig) error {
 		return err
 	}
 	saved := s.store.Get()
+	s.engine.SetSelectedNICs(saved.SelectedNICs)
 
 	if old.ClientUDPPort != saved.ClientUDPPort || old.DeviceUDPPort != saved.DeviceUDPPort || old.EnableMulticast != saved.EnableMulticast {
 		if err := s.engine.Restart(saved.ClientUDPPort, saved.DeviceUDPPort, saved.EnableMulticast); err != nil {

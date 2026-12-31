@@ -13,6 +13,7 @@ import (
 
 	"github.com/Benzyl-titanium/open-scantool/internal/protocol"
 	"github.com/Benzyl-titanium/open-scantool/internal/subnet"
+	"golang.org/x/net/ipv4"
 )
 
 // ScanProgress reports live progress for LAN and custom cross-subnet scans.
@@ -56,6 +57,9 @@ type Engine struct {
 	devicePort    int
 	conn          *net.UDPConn
 	mcastConn     *net.UDPConn
+	mcastPkt      *ipv4.PacketConn
+	l2raw         *l2RawSocket
+	selectedNICs  []string
 	running       bool
 	stopCh        chan struct{}
 	devices       map[string]protocol.Device // keyed by normalized device ID (or SourceIP fallback)
@@ -122,19 +126,41 @@ func (e *Engine) Start(enableMulticast bool) error {
 	go e.readLoop(udpConn, "udp")
 
 	if enableMulticast {
-		if mAddr, err := net.ResolveUDPAddr("udp4", protocol.MulticastRecvAddr); err == nil {
-			if mc, err := net.ListenMulticastUDP("udp4", nil, mAddr); err == nil {
-				_ = mc.SetReadBuffer(512 * 1024)
-				e.mcastConn = mc
-				go e.readLoop(mc, "multicast")
-			} else {
-				e.log("warn", "组播接收 %s 初始化失败（不影响广播与跨网段单播）: %v", protocol.MulticastRecvAddr, err)
-			}
+		if mc, pkt, joined, err := openMultiNICMulticastListener("230.1.1.1", 40000); err == nil {
+			e.mcastConn = mc
+			e.mcastPkt = pkt
+			go e.readLoop(mc, "multicast")
+			e.log("info", "二层组播接收 %s 已就绪，加入网卡: %s", protocol.MulticastRecvAddr, strings.Join(joined, ", "))
+		} else {
+			e.log("warn", "组播接收 %s 初始化失败（不影响广播与跨网段单播）: %v", protocol.MulticastRecvAddr, err)
 		}
+	}
+
+	if raw := startL2Raw(e.listenPort, 40000, func(payload []byte, srcIP string) {
+		e.handleIncoming(payload, srcIP, "l2raw")
+	}); raw != nil {
+		e.l2raw = raw
+		e.log("info", "已启用 Linux L2 原始帧发现引擎 (AF_PACKET)，支持免同网段/无网关/严格 rp_filter 环境下二层发现与改 IP")
+	} else if warn := checkLinuxRPFilterWarning(e.selectedNICs); warn != "" {
+		e.log("warn", "%s", warn)
 	}
 
 	e.log("info", "UDP 引擎已启动，监听端口 :%d（终端端口 :%d）", e.listenPort, e.devicePort)
 	return nil
+}
+
+// SetSelectedNICs updates the preferred NIC list used for LAN broadcast, multicast, and L2 modify.
+func (e *Engine) SetSelectedNICs(nics []string) {
+	e.mu.Lock()
+	e.selectedNICs = append([]string(nil), nics...)
+	e.mu.Unlock()
+}
+
+// L2RawActive reports whether optional Linux AF_PACKET raw L2 capture/injection is active.
+func (e *Engine) L2RawActive() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.l2raw != nil
 }
 
 // Stop closes sockets and cancels any active scan.
@@ -154,6 +180,11 @@ func (e *Engine) Stop() {
 	if e.mcastConn != nil {
 		_ = e.mcastConn.Close()
 		e.mcastConn = nil
+		e.mcastPkt = nil
+	}
+	if e.l2raw != nil {
+		e.l2raw.Close()
+		e.l2raw = nil
 	}
 }
 
@@ -218,15 +249,13 @@ func (e *Engine) handleIncoming(payload []byte, srcIP, transport string) {
 		if tag != "" {
 			dev.DiscoveryMode = "subnet"
 			dev.SubnetTag = tag
-		} else if transport == "multicast" {
-			dev.DiscoveryMode = "multicast"
-			dev.SubnetTag = "组播 230.1.1.x"
-		} else if subnet.IsInLocalSubnet(srcIP) {
+		} else if !subnet.IsInLocalSubnet(srcIP) {
+			// Device replied via L2 broadcast / multicast (230.1.1.1:40000) / AF_PACKET from a different IPv4 subnet
+			dev.DiscoveryMode = "l2cross"
+			dev.SubnetTag = "二层异网段"
+		} else {
 			dev.DiscoveryMode = "lan"
 			dev.SubnetTag = "局域网"
-		} else {
-			dev.DiscoveryMode = "subnet"
-			dev.SubnetTag = "跨网段"
 		}
 		e.devices[key] = *dev
 		foundCount := len(e.devices)
@@ -425,9 +454,60 @@ func sendFromNICBroadcast(localIP, bcastIP string, port int, payload []byte) err
 	return err
 }
 
+// sendL2Burst sends a UDP payload across all selected active NICs via directed broadcast,
+// per-NIC limited broadcast (255.255.255.255), per-NIC multicast (230.1.1.2:40001), and optional
+// Linux AF_PACKET raw L2 Ethernet injection — enabling L2 cross-subnet discovery and configuration.
+func (e *Engine) sendL2Burst(selectedNICs []string, devicePort int, payload []byte, includeBroadcast, includeMulticast bool) {
+	mcastDst, _ := net.ResolveUDPAddr("udp4", protocol.MulticastSendAddr)
+
+	ifaces, err := subnet.ListLocalInterfaces()
+	if err == nil {
+		selectedSet := make(map[string]bool)
+		for _, n := range selectedNICs {
+			selectedSet[n] = true
+		}
+		for _, nic := range ifaces {
+			if len(selectedSet) > 0 && !selectedSet[nic.Name] && !selectedSet[nic.IP] {
+				continue
+			}
+			ifi, _ := net.InterfaceByIndex(nic.Index)
+			if includeBroadcast {
+				_ = e.sendPacket(nic.Broadcast, devicePort, payload)
+				_ = sendFromNICBroadcast(nic.IP, nic.Broadcast, devicePort, payload)
+				_ = sendPerNICLimitedBroadcast(ifi, nic.IP, devicePort, payload)
+			}
+			if includeMulticast && mcastDst != nil {
+				_ = sendPerNICMulticast(ifi, nic.IP, mcastDst, payload)
+			}
+		}
+	}
+
+	if includeBroadcast {
+		_ = e.sendPacket("255.255.255.255", devicePort, payload)
+	}
+	if includeMulticast && mcastDst != nil {
+		e.mu.RLock()
+		conn := e.conn
+		e.mu.RUnlock()
+		if conn != nil {
+			_, _ = conn.WriteToUDP(payload, mcastDst)
+		}
+	}
+
+	e.mu.RLock()
+	raw := e.l2raw
+	listenPort := e.listenPort
+	e.mu.RUnlock()
+	if raw != nil {
+		raw.SendRawL2(selectedNICs, listenPort, devicePort, payload, includeBroadcast, includeMulticast)
+	}
+}
+
+// Phase 1 helper kept cleanly inside Scan below.
 // Scan executes LAN broadcast/multicast and/or custom cross-subnet unicast scans.
 func (e *Engine) Scan(parentCtx context.Context, opts ScanOptions) error {
 	e.CancelScan()
+	e.SetSelectedNICs(opts.SelectedNICs)
 
 	if opts.ClearBeforeScan {
 		e.ClearDevices()
@@ -530,46 +610,32 @@ func (e *Engine) Scan(parentCtx context.Context, opts ScanOptions) error {
 		p.Message = fmt.Sprintf("开始扫描（共 %d 个探测目标）", totalTasks)
 	})
 
-	// Phase 1: Multi-NIC LAN Broadcast + Multicast
+	// Phase 1: Multi-NIC L2 Broadcast + Multi-NIC Multicast (discovers both same-subnet & different-subnet L2 devices!)
 	if opts.IncludeLAN {
 		e.updateProgress(func(p *ScanProgress) {
 			p.Phase = "lan"
-			p.CurrentTarget = "局域网广播/组播"
-			p.Message = "正在发送多网卡局域网广播..."
+			p.CurrentTarget = "二层局域网广播/组播"
+			p.Message = "正在通过多网卡广播与二层组播探测设备（含异网段终端）..."
 		})
 
-		// 1a. Global limited broadcast via main socket
-		if err := e.sendPacket("255.255.255.255", opts.DeviceUDPPort, scanPayload); err != nil {
-			e.log("warn", "发送 255.255.255.255 广播失败: %v", err)
+		// Refresh multicast group memberships in case a cable/USB NIC was plugged in after startup
+		e.mu.RLock()
+		mp := e.mcastPkt
+		e.mu.RUnlock()
+		if opts.IncludeMulticast && mp != nil {
+			joinMulticastOnAllNICs(mp, "230.1.1.1")
 		}
 
-		// 1b. Per-NIC directed broadcast + limited broadcast (fixes multi-NIC / VMware / Docker issues)
-		ifaces, err := subnet.ListLocalInterfaces()
-		if err == nil {
-			selectedSet := make(map[string]bool)
-			for _, n := range opts.SelectedNICs {
-				selectedSet[n] = true
-			}
-			for _, nic := range ifaces {
-				if len(selectedSet) > 0 && !selectedSet[nic.Name] && !selectedSet[nic.IP] {
-					continue
-				}
-				_ = e.sendPacket(nic.Broadcast, opts.DeviceUDPPort, scanPayload)
-				_ = sendFromNICBroadcast(nic.IP, nic.Broadcast, opts.DeviceUDPPort, scanPayload)
-				_ = sendFromNICBroadcast(nic.IP, "255.255.255.255", opts.DeviceUDPPort, scanPayload)
-			}
-		}
+		// Burst 1: per-NIC directed broadcast + per-NIC 255.255.255.255 + per-NIC 230.1.1.2:40001 (+ AF_PACKET if available)
+		e.sendL2Burst(opts.SelectedNICs, opts.DeviceUDPPort, scanPayload, true, opts.IncludeMulticast)
 
-		// 1c. Multicast scan (230.1.1.2:40001)
-		if opts.IncludeMulticast {
-			if mAddr, err := net.ResolveUDPAddr("udp4", protocol.MulticastSendAddr); err == nil {
-				e.mu.RLock()
-				conn := e.conn
-				e.mu.RUnlock()
-				if conn != nil {
-					_, _ = conn.WriteToUDP(scanPayload, mAddr)
-				}
-			}
+		// Burst 2 after 220ms: ensures switches with IGMP snooping finish learning our 230.1.1.1 join
+		burstTimer := time.NewTimer(220 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			burstTimer.Stop()
+		case <-burstTimer.C:
+			e.sendL2Burst(opts.SelectedNICs, opts.DeviceUDPPort, scanPayload, true, opts.IncludeMulticast)
 		}
 
 		sent.Add(1)
@@ -676,7 +742,10 @@ func (e *Engine) Scan(parentCtx context.Context, opts ScanOptions) error {
 }
 
 // ModifyDevice sends a `modify` configuration command and waits for ACK (up to timeout).
-// Works both on local LAN and across L3 subnets via unicast to targetIP:9528.
+// Supports all 3 topologies:
+//  1. Same-subnet LAN (unicast with L2 broadcast/multicast fallback)
+//  2. Different-subnet L2 LAN (e.g. PC 192.168.124.x configuring device 192.168.9.x via L2 multicast 230.1.1.2:40001 -> L2 broadcast fallback, matched strictly by MAC ID!)
+//  3. L3 routed cross-subnet / VPN (direct unicast to targetIP:9528)
 func (e *Engine) ModifyDevice(ctx context.Context, cfg protocol.ModifyConfig, timeout time.Duration) (*protocol.AckMessage, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -691,31 +760,67 @@ func (e *Engine) ModifyDevice(ctx context.Context, cfg protocol.ModifyConfig, ti
 
 	e.mu.RLock()
 	port := e.devicePort
+	selectedNICs := append([]string(nil), e.selectedNICs...)
+	cached, hasCached := e.devices[strings.ToUpper(strings.TrimSpace(cfg.ID))]
 	e.mu.RUnlock()
 
 	targetIP := strings.TrimSpace(cfg.TargetIP)
-	if targetIP != "" && targetIP != "0.0.0.0" {
+	isL2Cross := (hasCached && cached.DiscoveryMode == "l2cross") ||
+		(targetIP == "" || targetIP == "0.0.0.0") ||
+		(!subnet.IsInLocalSubnet(targetIP) && (!hasCached || cached.DiscoveryMode != "subnet"))
+
+	stage1Wait := 1500 * time.Millisecond
+	if half := timeout / 2; half < stage1Wait {
+		stage1Wait = half
+	}
+	totalTimer := time.NewTimer(timeout)
+	defer totalTimer.Stop()
+
+	if isL2Cross {
+		// Stage 1: L2 multicast (230.1.1.2:40001 -> terminal replies on 230.1.1.1:40000 without needing ARP/gateway!)
+		e.sendL2Burst(selectedNICs, port, payload, false, true)
+		e.log("info", "已通过二层组播下发配置 id=%s (异网段设备 %s)", cfg.ID, targetIP)
+
+		s1 := time.NewTimer(stage1Wait)
+		select {
+		case ack := <-ch:
+			s1.Stop()
+			return &ack, nil
+		case <-ctx.Done():
+			s1.Stop()
+			return nil, ctx.Err()
+		case <-s1.C:
+			// Stage 2: fallback to per-NIC L2 limited broadcast (255.255.255.255:9528)
+			e.sendL2Burst(selectedNICs, port, payload, true, false)
+			e.log("info", "未收到组播回执，已通过二层广播重试下发配置 id=%s", cfg.ID)
+		}
+	} else {
+		// Stage 1: Unicast to targetIP:port (same-subnet LAN or L3 routed subnet)
 		if err := e.sendPacket(targetIP, port, payload); err != nil {
 			return nil, fmt.Errorf("发送配置到 %s:%d 失败: %w", targetIP, port, err)
 		}
-		// If device is on local LAN, also send a directed broadcast fallback in case device IP is mismatched
-		if subnet.IsInLocalSubnet(targetIP) {
-			_ = e.sendPacket("255.255.255.255", port, payload)
-		}
-	} else {
-		if err := e.sendPacket("255.255.255.255", port, payload); err != nil {
-			return nil, fmt.Errorf("广播发送配置失败: %w", err)
+		e.log("info", "已下发配置到设备 id=%s target=%s", cfg.ID, targetIP)
+
+		if !hasCached || cached.DiscoveryMode != "subnet" {
+			s1 := time.NewTimer(stage1Wait)
+			select {
+			case ack := <-ch:
+				s1.Stop()
+				return &ack, nil
+			case <-ctx.Done():
+				s1.Stop()
+				return nil, ctx.Err()
+			case <-s1.C:
+				// Stage 2: L2 broadcast + multicast fallback in case device IP is mismatched on LAN
+				e.sendL2Burst(selectedNICs, port, payload, true, true)
+			}
 		}
 	}
 
-	e.log("info", "已下发配置到设备 id=%s target=%s", cfg.ID, targetIP)
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	select {
 	case ack := <-ch:
 		return &ack, nil
-	case <-timer.C:
+	case <-totalTimer.C:
 		return nil, fmt.Errorf("等待设备 %s 配置确认超时（%v）", cfg.ID, timeout)
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -750,7 +855,17 @@ func (e *Engine) ExecCommand(ctx context.Context, deviceID, targetIP, cmdLine st
 	if timeout <= 0 {
 		timeout = 12 * time.Second
 	}
-	payload, err := protocol.EncodeExecCmd(deviceID, cmdLine, false)
+
+	e.mu.RLock()
+	port := e.devicePort
+	selectedNICs := append([]string(nil), e.selectedNICs...)
+	cached, hasCached := e.devices[strings.ToUpper(strings.TrimSpace(deviceID))]
+	e.mu.RUnlock()
+
+	dst := strings.TrimSpace(targetIP)
+	isL2Cross := hasCached && cached.DiscoveryMode == "l2cross"
+
+	payload, err := protocol.EncodeExecCmd(deviceID, cmdLine, isL2Cross)
 	if err != nil {
 		return nil, err
 	}
@@ -758,18 +873,15 @@ func (e *Engine) ExecCommand(ctx context.Context, deviceID, targetIP, cmdLine st
 	ch, cleanup := e.registerAckWaiter("execCmdLine", deviceID)
 	defer cleanup()
 
-	e.mu.RLock()
-	port := e.devicePort
-	e.mu.RUnlock()
-
-	dst := strings.TrimSpace(targetIP)
-	if dst == "" {
-		dst = "255.255.255.255"
+	if isL2Cross || dst == "" || dst == "0.0.0.0" {
+		e.sendL2Burst(selectedNICs, port, payload, true, false)
+		e.log("info", "已通过二层广播发送远程命令 id=%s cmd=%q", deviceID, cmdLine)
+	} else {
+		if err := e.sendPacket(dst, port, payload); err != nil {
+			return nil, fmt.Errorf("发送远程命令到 %s:%d 失败: %w", dst, port, err)
+		}
+		e.log("info", "已发送远程命令 id=%s target=%s cmd=%q", deviceID, dst, cmdLine)
 	}
-	if err := e.sendPacket(dst, port, payload); err != nil {
-		return nil, fmt.Errorf("发送远程命令到 %s:%d 失败: %w", dst, port, err)
-	}
-	e.log("info", "已发送远程命令 id=%s target=%s cmd=%q", deviceID, dst, cmdLine)
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
