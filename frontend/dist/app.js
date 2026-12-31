@@ -306,6 +306,7 @@
     }
     updateOpsPromptUI();
     renderOpsQuickDeviceSelect();
+    renderUpgradeGuardHint();
   }
 
   $("chk-select-all").addEventListener("change", (e) => {
@@ -897,19 +898,88 @@
 
       const scripts = files.filter((f) => f.kind === "script");
       const pkgs = files.filter((f) => f.kind === "package");
+      const prevPkg = $("upgrade-pkg-select").value;
       $("upgrade-script-select").innerHTML = scripts.length
         ? scripts.map((f) => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")
         : `<option value="comUpgrade">comUpgrade（请先导入）</option>`;
       $("upgrade-pkg-select").innerHTML = pkgs.length
         ? pkgs.map((f) => `<option value="${esc(f.name)}">${esc(f.name)} (${formatBytes(f.size)})</option>`).join("")
         : `<option value="">未找到 *.tar.bz2 固件包</option>`;
+      if (prevPkg && pkgs.some((f) => f.name === prevPkg)) {
+        $("upgrade-pkg-select").value = prevPkg;
+      } else {
+        autoMatchFirmwarePackage();
+      }
+      renderUpgradeGuardHint();
     } catch (err) {
       toast("加载固件目录失败: " + err.message, "err");
     }
   }
 
+  function analyzeUpgradeSafety(devs, pkgName) {
+    const pkgMeta = (state.firmware.files || []).find((f) => f.name === pkgName) || null;
+    const l2CrossDevs = devs.filter((d) => d.discoveryMode === "l2cross");
+    const mismatchedDevs = pkgMeta && pkgMeta.typeCode
+      ? devs.filter((d) => d.type && d.type !== pkgMeta.typeCode)
+      : [];
+    return { pkgMeta, l2CrossDevs, mismatchedDevs };
+  }
+
+  function autoMatchFirmwarePackage() {
+    const devs = getSelectedDevices();
+    const pkgs = (state.firmware.files || []).filter((f) => f.kind === "package");
+    if (!devs.length || !pkgs.length) return;
+    const types = Array.from(new Set(devs.map((d) => d.type).filter(Boolean)));
+    if (types.length === 1) {
+      const match = pkgs.find((f) => f.typeCode === types[0]);
+      if (match) $("upgrade-pkg-select").value = match.name;
+    }
+  }
+
+  function renderUpgradeGuardHint() {
+    const box = $("upgrade-guard-box");
+    if (!box) return;
+    const devs = getSelectedDevices();
+    const pkgName = $("upgrade-pkg-select").value;
+    if (!devs.length || !pkgName) {
+      box.className = "upgrade-guard-box hidden";
+      box.textContent = "";
+      return;
+    }
+    const { pkgMeta, l2CrossDevs, mismatchedDevs } = analyzeUpgradeSafety(devs, pkgName);
+    const msgs = [];
+    let level = "ok";
+
+    if (mismatchedDevs.length > 0) {
+      level = "err";
+      const sample = mismatchedDevs.slice(0, 3).map((d) => `${d.name || d.id}(${d.typeLabel || d.type})`).join("、");
+      const more = mismatchedDevs.length > 3 ? ` 等 ${mismatchedDevs.length} 台` : "";
+      msgs.push(`机型不匹配：${sample}${more} 与固件包 ${pkgMeta.prefix} (${pkgMeta.typeCode}) 不一致，强行升级可能导致设备变砖！`);
+    }
+    if (l2CrossDevs.length > 0) {
+      if (level !== "err") level = "warn";
+      const sample = l2CrossDevs.slice(0, 3).map((d) => `${d.name || d.id}(${d.sourceIP || d.ip})`).join("、");
+      msgs.push(`包含「二层异网段」设备：${sample}，HTTP 拉取固件需先在「设备管理」点「配置」改为同网段或启用 DHCP。`);
+    }
+    if (msgs.length === 0) {
+      if (pkgMeta && pkgMeta.typeCode) {
+        msgs.push(`机型校验通过：所选 ${devs.length} 台设备均匹配固件包前缀 ${pkgMeta.prefix} (${pkgMeta.typeCode})。`);
+      } else {
+        box.className = "upgrade-guard-box hidden";
+        box.textContent = "";
+        return;
+      }
+    }
+    box.className = `upgrade-guard-box ${level}`;
+    box.textContent = msgs.join("\n");
+  }
+
+  $("upgrade-pkg-select").addEventListener("change", renderUpgradeGuardHint);
+
   $("btn-goto-upgrade").addEventListener("click", async () => {
     switchTab("upgrade");
+    autoMatchFirmwarePackage();
+    renderUpgradeGuardHint();
     const devs = getSelectedDevices();
     if (devs.length && !$("upgrade-server-ip").value.trim()) {
       const ip = await Bridge.detectServerIP(devs[0].sourceIP || devs[0].ip);
@@ -984,6 +1054,35 @@
     if (!devs.length) return toast("请先在“设备管理”中勾选需要升级的设备", "err");
     const pkg = $("upgrade-pkg-select").value;
     if (!pkg) return toast("请先导入并选择一个固件包 (*.tar.bz2)", "err");
+
+    const { pkgMeta, l2CrossDevs, mismatchedDevs } = analyzeUpgradeSafety(devs, pkg);
+    if (mismatchedDevs.length > 0) {
+      const detail = mismatchedDevs
+        .map((d) => `• ${d.name || d.id} (${d.sourceIP || d.ip}) — 设备类型: ${d.typeLabel || d.type}`)
+        .join("\n") + `\n\n当前所选固件包: ${pkg} (${pkgMeta.prefix} / 类型码 ${pkgMeta.typeCode})`;
+      const proceed = await showConfirmModal({
+        title: "机型不匹配警告（高危）",
+        message: `检测到 ${mismatchedDevs.length} 台设备的机型与所选固件包不匹配，刷入错误固件可能导致终端无法启动！是否确认仍要继续？`,
+        detail,
+        confirmText: "忽略警告并继续",
+        danger: true,
+      });
+      if (!proceed) return;
+    }
+    if (l2CrossDevs.length > 0) {
+      const detail = l2CrossDevs
+        .map((d) => `• ${d.name || d.id} (${d.sourceIP || d.ip}) [二层异网段]`)
+        .join("\n");
+      const proceed = await showConfirmModal({
+        title: "二层异网段升级提醒",
+        message: `所选设备包含 ${l2CrossDevs.length} 台「二层异网段」设备。固件升级需要终端通过 HTTP 访问本机下载升级包，建议先在「设备管理」点「配置」将设备改到同网段或启用 DHCP 后再升级。`,
+        detail,
+        confirmText: "仍要尝试下发",
+        danger: false,
+      });
+      if (!proceed) return;
+    }
+
     const srvIP = $("upgrade-server-ip").value.trim();
     if (srvIP) persistConfigPatch({ lastUpgradeServerIP: srvIP });
     try {

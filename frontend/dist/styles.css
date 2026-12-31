@@ -1017,6 +1017,29 @@ input:focus, select:focus { border-color: var(--primary); }
   height: 100%;
   background: var(--primary);
 }
+.upgrade-guard-box {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+}
+.upgrade-guard-box.ok {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+.upgrade-guard-box.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fbbf24;
+}
+.upgrade-guard-box.err {
+  background: rgba(239, 68, 68, 0.13);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #f87171;
+}
 
 /* Theme-safe custom dropdown (avoids GTK3/WebKitGTK white popup bug in dark mode) */
 .cselect {
