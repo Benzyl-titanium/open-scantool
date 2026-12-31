@@ -736,9 +736,84 @@
       $("cfg-sip-domain").value = "";
       $("cfg-check-host").value = "";
     }
+    const hasL2Cross = devs.some((d) => d.discoveryMode === "l2cross");
+    const helperBar = $("cfg-local-subnet-bar");
+    const helperHint = $("cfg-local-subnet-hint");
+    const prefNIC = pickPreferredLocalNIC();
+    helperBar.classList.toggle("l2warn", hasL2Cross);
+    if (hasL2Cross) {
+      helperHint.textContent = prefNIC
+        ? `检测到「二层异网段」设备，可一键填入本机同网段（${prefNIC.name}: ${prefNIC.cidr}）拉回当前网段`
+        : "检测到「二层异网段」设备，可一键填入本机同网段参数或启用 DHCP";
+    } else {
+      helperHint.textContent = prefNIC
+        ? `本机参考网卡 ${prefNIC.name}（${prefNIC.ip} / ${prefNIC.netMask}）`
+        : "快速填入本机同网段的 IP、掩码与网关";
+    }
+
+    syncConfigDHCPFields();
     updateBatchPreview();
     $("config-modal").classList.remove("hidden");
   }
+
+  function pickPreferredLocalNIC() {
+    const all = state.interfaces || [];
+    if (!all.length) return null;
+    const sel = new Set(state.config?.selectedNICs || []);
+    if (sel.size > 0) {
+      const picked = all.find((n) => sel.has(n.name));
+      if (picked) return picked;
+    }
+    const physical = all.find((n) => !/^(docker|br-|veth|virbr|vmnet|vboxnet|tailscale|wg|tun|tap)/i.test(n.name));
+    return physical || all[0];
+  }
+
+  function syncConfigDHCPFields() {
+    const isDHCP = $("cfg-autoip").value === "1";
+    ["cfg-ip", "cfg-mask", "cfg-gw", "cfg-seq-ip"].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = isDHCP;
+    });
+  }
+
+  $("btn-fill-local-subnet").addEventListener("click", async () => {
+    if (!state.interfaces.length) {
+      try {
+        state.interfaces = await Bridge.listInterfaces();
+      } catch {}
+    }
+    const nic = pickPreferredLocalNIC();
+    if (!nic || !isValidIPv4(nic.ip)) {
+      return toast("未检测到可用的本机 IPv4 网卡", "err");
+    }
+    const nicOcts = nic.ip.split(".").map(Number);
+    const prefix = `${nicOcts[0]}.${nicOcts[1]}.${nicOcts[2]}`;
+    const firstDev = state.configTargets[0];
+    const devIP = firstDev ? (firstDev.ip || firstDev.sourceIP || "") : "";
+    let hostOct = 100;
+    if (isValidIPv4(devIP)) {
+      const candidate = Number(devIP.split(".")[3]);
+      if (candidate >= 2 && candidate <= 254 && candidate !== nicOcts[3]) {
+        hostOct = candidate;
+      }
+    }
+    if (hostOct === nicOcts[3]) hostOct = nicOcts[3] < 250 ? nicOcts[3] + 1 : 100;
+
+    const suggestedIP = `${prefix}.${hostOct}`;
+    const suggestedGW = `${prefix}.1`;
+    $("cfg-autoip").value = "0";
+    $("cfg-ip").value = suggestedIP;
+    $("cfg-mask").value = nic.netMask || "255.255.255.0";
+    $("cfg-gw").value = suggestedGW;
+    syncConfigDHCPFields();
+    updateBatchPreview();
+    toast(`已填入 ${nic.name} 同网段参数：${suggestedIP}（网关 ${suggestedGW}）`, "ok");
+
+    const ipInput = $("cfg-ip");
+    ipInput.focus();
+    const dotIdx = suggestedIP.lastIndexOf(".");
+    if (dotIdx > 0) ipInput.setSelectionRange(dotIdx + 1, suggestedIP.length);
+  });
 
   function updateBatchPreview() {
     const box = $("cfg-batch-preview");
@@ -766,13 +841,22 @@
   }
 
   ["cfg-ip", "cfg-autoip", "cfg-seq-ip"].forEach((id) => {
-    $(id).addEventListener("input", updateBatchPreview);
-    $(id).addEventListener("change", updateBatchPreview);
+    $(id).addEventListener("input", () => {
+      syncConfigDHCPFields();
+      updateBatchPreview();
+    });
+    $(id).addEventListener("change", () => {
+      syncConfigDHCPFields();
+      updateBatchPreview();
+    });
   });
 
   $("btn-open-config").addEventListener("click", () => openConfigModal(getSelectedDevices()));
   $("btn-close-config").addEventListener("click", () => $("config-modal").classList.add("hidden"));
   $("btn-cancel-config").addEventListener("click", () => $("config-modal").classList.add("hidden"));
+  $("config-modal").addEventListener("click", (e) => {
+    if (e.target === $("config-modal")) $("config-modal").classList.add("hidden");
+  });
 
   $("btn-submit-config").addEventListener("click", async () => {
     const optStr = (id) => {
@@ -780,13 +864,15 @@
       return v === "" ? null : v;
     };
     const isBatch = state.configTargets.length > 1;
+    const autoipVal = optStr("cfg-autoip");
+    const isDHCP = autoipVal === "1";
     const req = {
       devices: toDeviceRefs(state.configTargets),
-      autoip: optStr("cfg-autoip"),
-      startIP: $("cfg-ip").value.trim(),
-      sequentialIP: isBatch && $("cfg-seq-ip").checked,
-      netMask: optStr("cfg-mask"),
-      gw: optStr("cfg-gw"),
+      autoip: autoipVal,
+      startIP: isDHCP ? "" : $("cfg-ip").value.trim(),
+      sequentialIP: !isDHCP && isBatch && $("cfg-seq-ip").checked,
+      netMask: isDHCP ? null : optStr("cfg-mask"),
+      gw: isDHCP ? null : optStr("cfg-gw"),
       namePrefix: $("cfg-name").value.trim(),
       sequentialName: isBatch,
       mqtt_server_address: optStr("cfg-mqtt-addr"),

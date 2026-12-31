@@ -228,6 +228,7 @@ select optgroup {
   color: var(--text);
 }
 input:focus, select:focus { border-color: var(--primary); }
+input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .btn {
   display: inline-flex;
@@ -968,6 +969,24 @@ input:focus, select:focus { border-color: var(--primary); }
   background: var(--bg-input);
   border: 1px solid var(--border);
   font-size: 12px;
+}
+.cfg-helper-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+.cfg-helper-bar.l2warn {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.38);
+}
+.cfg-helper-bar.l2warn .muted {
+  color: #fbbf24;
 }
 
 .detail-grid {
