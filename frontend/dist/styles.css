@@ -307,6 +307,38 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
   white-space: nowrap;
   z-index: 2;
 }
+.data-table th.sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s ease;
+}
+.data-table th.sortable:hover {
+  color: var(--text);
+}
+.data-table th.sort-active {
+  color: var(--primary);
+}
+.sort-ind {
+  display: inline-block;
+  font-size: 10px;
+  margin-left: 2px;
+  opacity: 0.85;
+}
+.copyable {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 1px 4px;
+  margin: -1px -4px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.copyable:hover {
+  background: rgba(59, 130, 246, 0.15);
+  color: var(--primary);
+}
+.copyable.copied {
+  background: rgba(16, 185, 129, 0.22);
+  color: #34d399;
+}
 .data-table td {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);

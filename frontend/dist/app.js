@@ -16,6 +16,8 @@
     opsHistoryIdx: -1,
     opsDraftInput: "",
     opsTranscript: [], // plain text lines for copy/export
+    sortKey: "ip",
+    sortDir: "asc",
   };
 
   function toast(msg, kind = "info") {
@@ -67,6 +69,34 @@
 
   function esc(str) {
     return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  async function copyText(text, label = "", flashEl = null) {
+    const val = String(text ?? "").trim();
+    if (!val || val === "—") return;
+    try {
+      await navigator.clipboard.writeText(val);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    if (flashEl) {
+      flashEl.classList.add("copied");
+      setTimeout(() => flashEl.classList.remove("copied"), 650);
+    }
+    toast(label ? `已复制 ${label}：${val}` : `已复制：${val}`, "ok");
+  }
+
+  function renderCopyable(val, label) {
+    const v = String(val ?? "").trim();
+    if (!v) return "—";
+    return `<span class="copyable" data-copy="${esc(v)}" data-label="${esc(label)}" title="单击复制${esc(label)}">${esc(v)}</span>`;
   }
 
   function formatBytes(bytes) {
@@ -171,8 +201,8 @@
       return hay.includes(q);
     });
 
-    // Sort by IP numeric order
-    filtered.sort((a, b) => ipNum(a.sourceIP || a.ip) - ipNum(b.sourceIP || b.ip));
+    // Sort by active column
+    sortDevicesList(filtered);
 
     const tbody = $("device-tbody");
     if (filtered.length === 0) {
@@ -189,7 +219,7 @@
       const checked = state.selectedIds.has(key);
       const effIP = d.sourceIP && d.sourceIP !== "0.0.0.0" ? d.sourceIP : d.ip;
       const ipDiff = d.sourceIP && d.ip && d.sourceIP !== d.ip
-        ? `<div class="muted mono" style="font-size:11px">配置IP: ${esc(d.ip)}</div>` : "";
+        ? `<div class="muted mono" style="font-size:11px">配置IP: ${renderCopyable(d.ip, "配置IP")}</div>` : "";
       const modeTag = d.discoveryMode === "subnet"
         ? `<span class="tag tag-subnet" title="三层跨网段扫描">${esc(d.subnetTag || "跨网段")}</span>`
         : d.discoveryMode === "l2cross"
@@ -198,6 +228,9 @@
       const autoTag = d.autoip === "1"
         ? `<span class="tag tag-ok">启用</span>`
         : `<span class="tag tag-static">禁用</span>`;
+      const mqttText = d.mqtt_server_address
+        ? `${d.mqtt_server_address}${d.mqtt_server_port ? ":" + d.mqtt_server_port : ""}`
+        : "";
 
       const isOnline = !!d.online;
       const statusDot = isOnline
@@ -210,13 +243,13 @@
         <td class="col-check"><input type="checkbox" class="row-chk" data-id="${esc(key)}" ${checked ? "checked" : ""} /></td>
         <td><span class="dev-name-cell">${statusDot}<strong>${esc(d.name || "—")}</strong>${cacheBadge}</span></td>
         <td>${modeTag}</td>
-        <td class="mono">${esc(effIP)}${ipDiff}</td>
-        <td class="mono" style="font-size:11.5px">${esc(d.gw || "—")}<div class="muted">${esc(d.netMask || "")}</div></td>
+        <td class="mono">${renderCopyable(effIP, "IP")}${ipDiff}</td>
+        <td class="mono" style="font-size:11.5px">${renderCopyable(d.gw, "网关")}<div class="muted">${esc(d.netMask || "")}</div></td>
         <td>${autoTag}</td>
-        <td class="mono">${esc(d.id)}</td>
+        <td class="mono">${renderCopyable(d.id, "MAC")}</td>
         <td>${esc(d.typeLabel || d.type)}</td>
-        <td class="mono">${esc(d.sn || "—")}</td>
-        <td class="mono" style="font-size:11.5px">${esc(d.mqtt_server_address || "—")}${d.mqtt_server_port ? ":" + esc(d.mqtt_server_port) : ""}</td>
+        <td class="mono">${renderCopyable(d.sn, "序列号")}</td>
+        <td class="mono" style="font-size:11.5px">${renderCopyable(mqttText, "MQTT")}</td>
         <td>${parse4GBadge(d["4g_module_info"])} <span class="muted">${formatKB(d.size)}</span></td>
         <td class="col-actions">
           <button class="btn btn-ghost btn-sm btn-row-cfg" data-id="${esc(key)}">配置</button>
@@ -225,6 +258,13 @@
         </td>
       </tr>`;
     }).join("");
+
+    tbody.querySelectorAll(".copyable").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        copyText(el.dataset.copy, el.dataset.label, el);
+      });
+    });
 
     tbody.querySelectorAll(".row-chk").forEach((chk) => {
       chk.addEventListener("change", (e) => {
@@ -270,6 +310,71 @@
     if (p.length !== 4 || p.some(isNaN)) return 0xffffffff;
     return (((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3]) >>> 0;
   }
+
+  function sortDevicesList(arr) {
+    const key = state.sortKey || "ip";
+    const dir = state.sortDir === "desc" ? -1 : 1;
+    const cmpStr = (a, b) => String(a || "").localeCompare(String(b || ""), "zh-CN", { numeric: true, sensitivity: "base" });
+    arr.sort((a, b) => {
+      let c = 0;
+      switch (key) {
+        case "ip":
+          c = ipNum(a.sourceIP || a.ip) - ipNum(b.sourceIP || b.ip);
+          break;
+        case "gw":
+          c = ipNum(a.gw) - ipNum(b.gw);
+          break;
+        case "name":
+          c = cmpStr(a.name, b.name);
+          break;
+        case "source":
+          c = cmpStr(a.subnetTag || a.discoveryMode, b.subnetTag || b.discoveryMode);
+          break;
+        case "dhcp":
+          c = (a.autoip === "1" ? 1 : 0) - (b.autoip === "1" ? 1 : 0);
+          break;
+        case "id":
+          c = cmpStr(a.id, b.id);
+          break;
+        case "type":
+          c = cmpStr(a.typeLabel || a.type, b.typeLabel || b.type);
+          break;
+        case "sn":
+          c = cmpStr(a.sn, b.sn);
+          break;
+        case "mqtt":
+          c = cmpStr(a.mqtt_server_address, b.mqtt_server_address);
+          break;
+        default:
+          c = ipNum(a.sourceIP || a.ip) - ipNum(b.sourceIP || b.ip);
+      }
+      if (c === 0) c = ipNum(a.sourceIP || a.ip) - ipNum(b.sourceIP || b.ip);
+      return c * dir;
+    });
+  }
+
+  function updateSortHeadersUI() {
+    document.querySelectorAll("#tab-devices th.sortable").forEach((th) => {
+      const active = th.dataset.sort === state.sortKey;
+      th.classList.toggle("sort-active", active);
+      const ind = th.querySelector(".sort-ind");
+      if (ind) ind.textContent = active ? (state.sortDir === "desc" ? "▼" : "▲") : "";
+    });
+  }
+
+  document.querySelectorAll("#tab-devices th.sortable").forEach((th) => {
+    th.addEventListener("click", () => {
+      const k = th.dataset.sort;
+      if (state.sortKey === k) {
+        state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.sortKey = k;
+        state.sortDir = "asc";
+      }
+      updateSortHeadersUI();
+      renderDevices();
+    });
+  });
 
   function updateSelectionUI() {
     const n = getSelectedDevices().length;
@@ -336,10 +441,27 @@
   $("btn-export-csv").addEventListener("click", () => {
     const rows = Array.from(state.devices.values());
     if (!rows.length) return toast("当前没有可导出的设备", "err");
-    const header = ["编号", "来源", "通信IP", "配置IP", "MAC/ID", "类型", "版本", "DHCP", "网关", "掩码", "MQTT地址", "MQTT端口", "SN", "SIP服务器"];
+    sortDevicesList(rows);
+    const header = ["状态", "编号", "来源", "IP地址", "配置IP", "网关", "掩码", "DHCP", "MAC/ID", "设备类型", "序列号", "固件版本", "MQTT地址", "MQTT端口", "SIP服务器"];
     const lines = [header.join(",")];
     for (const d of rows) {
-      const vals = [d.name, d.subnetTag, d.sourceIP || d.ip, d.ip, d.id, d.typeLabel, d.version, d.autoip, d.gw, d.netMask, d.mqtt_server_address, d.mqtt_server_port, d.sn, d.sip_server_address];
+      const vals = [
+        d.online ? "在线" : "缓存",
+        d.name,
+        d.subnetTag,
+        d.sourceIP || d.ip,
+        d.ip,
+        d.gw,
+        d.netMask,
+        d.autoip === "1" ? "启用" : "禁用",
+        d.id,
+        d.typeLabel || d.type,
+        d.sn,
+        d.version,
+        d.mqtt_server_address,
+        d.mqtt_server_port,
+        d.sip_server_address,
+      ];
       lines.push(vals.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","));
     }
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
@@ -934,15 +1056,21 @@
     ];
     $("detail-body").innerHTML = `
       <div class="detail-grid">
-        ${fields.map(([k, v]) => `<div class="detail-k">${esc(k)}</div><div class="detail-v mono">${esc(v || "—")}</div>`).join("")}
+        ${fields.map(([k, v]) => `<div class="detail-k">${esc(k)}</div><div class="detail-v mono">${renderCopyable(v, k)}</div>`).join("")}
       </div>
       <h4 style="margin:14px 0 6px;font-size:13px">4G 模块诊断信息</h4>
       <pre class="terminal-output" style="min-height:90px;max-height:200px">${esc(d["4g_module_info"] || "无 4G 信息")}</pre>
     `;
+    $("detail-body").querySelectorAll(".copyable").forEach((el) => {
+      el.addEventListener("click", () => copyText(el.dataset.copy, el.dataset.label, el));
+    });
     $("detail-modal").classList.remove("hidden");
   }
   $("btn-close-detail").addEventListener("click", () => $("detail-modal").classList.add("hidden"));
   $("btn-detail-ok").addEventListener("click", () => $("detail-modal").classList.add("hidden"));
+  $("detail-modal").addEventListener("click", (e) => {
+    if (e.target === $("detail-modal")) $("detail-modal").classList.add("hidden");
+  });
 
   // --- Firmware Upgrade ---
   async function refreshFirmware() {

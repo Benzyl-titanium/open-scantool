@@ -127,15 +127,15 @@
             <thead>
               <tr>
                 <th class="col-check"><input type="checkbox" id="chk-select-all" /></th>
-                <th>编号</th>
-                <th>来源</th>
-                <th>IP 地址</th>
-                <th>网关 / 掩码</th>
-                <th>DHCP</th>
-                <th>MAC / ID</th>
-                <th>设备类型</th>
-                <th>序列号</th>
-                <th>MQTT 服务器</th>
+                <th class="sortable" data-sort="name">编号 <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="source">来源 <span class="sort-ind"></span></th>
+                <th class="sortable sort-active" data-sort="ip">IP 地址 <span class="sort-ind">▲</span></th>
+                <th class="sortable" data-sort="gw">网关 / 掩码 <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="dhcp">DHCP <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="id">MAC / ID <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="type">设备类型 <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="sn">序列号 <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="mqtt">MQTT 服务器 <span class="sort-ind"></span></th>
                 <th>4G / 空间</th>
                 <th class="col-actions">操作</th>
               </tr>
