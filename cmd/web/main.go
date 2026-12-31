@@ -22,7 +22,7 @@ import (
 	"github.com/Benzyl-titanium/open-scantool/internal/service"
 )
 
-var Version = "1.1.0"
+var Version = "1.2.0"
 
 func main() {
 	listenAddr := flag.String("listen", "127.0.0.1:19527", "Web UI HTTP 监听地址")

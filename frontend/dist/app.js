@@ -1852,7 +1852,7 @@
       for (const t of tasks || []) state.upgradeTasks.set(t.deviceID.toUpperCase(), t);
       state.logs = logs || [];
 
-      $("app-version").textContent = `v${info.version || "1.1.0"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
+      $("app-version").textContent = `v${info.version || "1.2.0"} · ${info.mode === "desktop" ? "桌面版" : "Web通用版"}`;
       if (info.dataDir) {
         const l2Info = info.l2Mode ? ` · 二层发现: ${info.l2Mode}` : "";
         $("settings-data-dir").textContent = `数据目录: ${info.dataDir}${l2Info}`;
